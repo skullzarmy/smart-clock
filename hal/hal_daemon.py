@@ -259,14 +259,13 @@ def speak_on_clock(text: str, hz: int = 15) -> None:
 
 
 def run_daemon():
-    import openwakeword
     from openwakeword.model import Model
+    from openwakeword.utils import download_models
 
     if not Path(WAKE_MODEL).exists():
-        openwakeword.utils.download_models([WAKE_MODEL])
+        download_models([WAKE_MODEL])
     else:
-        # Ensure openWakeWord's base melspectrogram/embedding models are present for custom .onnx wake words
-        openwakeword.utils.download_models()
+        download_models()
     oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
 
     # Pre-load faster-whisper model once at startup so STT is ~0.3s
