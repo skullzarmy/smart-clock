@@ -172,7 +172,11 @@ def ask_gemini(wav_bytes: bytes | None = None, text_prompt: str | None = None) -
             "systemInstruction": {"parts": [{"text": HAL_SYSTEM_PROMPT}]},
             "contents": contents,
             "tools": HA_TOOLS,
-            "generationConfig": {"temperature": 0.6, "maxOutputTokens": 180},
+            "generationConfig": {
+                "temperature": 0.6,
+                "maxOutputTokens": 150,
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
         }
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
         try:
