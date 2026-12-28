@@ -7,8 +7,12 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HAL_DIR="$REPO_DIR/hal"
-ENV_FILE="$HAL_DIR/.env"
+ENV_FILE="$REPO_DIR/.env"
 VENV="$HAL_DIR/.venv-hal"
+
+if [ ! -f "$ENV_FILE" ] && [ -f "$HAL_DIR/.env" ]; then
+  mv "$HAL_DIR/.env" "$ENV_FILE"
+fi
 
 if [ -f "$ENV_FILE" ]; then
   set -a
@@ -18,7 +22,7 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 if [ -z "${HA_TOKEN:-}" ] || [ -z "${GEMINI_API_KEY:-}" ]; then
-  cp -n "$HAL_DIR/.env.example" "$ENV_FILE" 2>/dev/null || true
+  cp -n "$REPO_DIR/.env.example" "$ENV_FILE" 2>/dev/null || true
   chmod 600 "$ENV_FILE" 2>/dev/null || true
   echo "Fill in HA_TOKEN and GEMINI_API_KEY in $ENV_FILE, then re-run ./hal/install_hal.sh"
   exit 1
@@ -46,7 +50,7 @@ After=network-online.target pipewire.service
 
 [Service]
 Type=simple
-EnvironmentFile=$HAL_DIR/.env
+EnvironmentFile=$ENV_FILE
 ExecStart=$VENV/bin/python3 $HAL_DIR/hal_daemon.py
 Restart=always
 RestartSec=3

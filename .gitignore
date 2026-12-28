@@ -1,3 +1,4 @@
+.env
 hal/.venv*/
 hal/.env
 __pycache__/
