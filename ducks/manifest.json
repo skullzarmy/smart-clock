@@ -9,8 +9,8 @@
     "goal": {
       "label": "The Offspring - Coming For You (Hey! Hey! Hey! hook)",
       "spotify_uri": "spotify:track:0FLmCEO4OccwwiHxveEpt1",
-      "start": 47,
-      "duration": 6.0
+      "start": 0,
+      "duration": 28.0
     },
     "win": {
       "label": "No Doubt - Hella Good (Victory Song)",
@@ -42,6 +42,7 @@
     "vatrano":    {"player": "Frank Vatrano",     "song": "The Stroke",                "artist": "Billy Squier",             "spotify_uri": "spotify:track:5UdBUgpHLdaJJ5LQsIiSMB", "start": 32, "duration": 8.0},
     "carlsson":   {"player": "Leo Carlsson",      "song": "Drip Too Hard",             "artist": "Lil Baby & Gunna",         "spotify_uri": "spotify:track:78QR3Wp35dqAhFEc2qAGjE", "start": 16, "duration": 8.0},
     "mintyukov":  {"player": "Pavel Mintyukov",   "song": "Candy Shop",                "artist": "50 Cent",                  "spotify_uri": "spotify:track:27YQex3TDHS8qGtP0xNHCW", "start": 20, "duration": 8.0},
-    "caulfield":  {"player": "Judd Caulfield",    "song": "Kickstart My Heart",        "artist": "Motley Crue",              "spotify_uri": "spotify:track:2ZpqlEoVuMSPbXlz4HMTGy", "start": 30, "duration": 8.0}
+    "caulfield":  {"player": "Judd Caulfield",    "song": "Kickstart My Heart",        "artist": "Motley Crue",              "spotify_uri": "spotify:track:2ZpqlEoVuMSPbXlz4HMTGy", "start": 30, "duration": 8.0},
+    "luneau":     {"player": "Tristan Luneau",    "song": "Jump Around",               "artist": "House of Pain",            "spotify_uri": "spotify:track:6JymsaWDHk2Yj4e0yNBIFH", "start": 27, "duration": 8.0}
   }
 }

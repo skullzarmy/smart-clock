@@ -42,6 +42,7 @@ class HAL
     self.mode = m
     self.state_ms = now_ms()
     self.last_rx_ms = self.state_ms
+    shared.set("active", m != "idle")
     if m == "idle"
       self.target_lvl = 0.0
       if self.locked

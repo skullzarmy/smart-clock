@@ -4,10 +4,10 @@ Deploy the full Ducks Goal Horn + Spotify Premium Hook Playback automation to Ho
 Run once Spotify integration is added in HA (Settings -> Devices & Services -> Spotify).
 """
 import json
-import os
 import urllib.request
 from pathlib import Path
 
+import os
 TOKEN = os.environ.get("HA_TOKEN") or ""
 if not TOKEN:
     raise SystemExit("Set HA_TOKEN environment variable before running.")
@@ -50,9 +50,11 @@ def main():
                 "variables": {
                     "players": player_map,
                     "scorer": (
-                        "{% set evs = state_attr('sensor.ducks_feed', 'events') or [] %}"
-                        "{% set ana = evs | selectattr('team', 'eq', 'ANA') | list %}"
-                        "{{ (ana[-1].scorer | default('') | lower | trim).split(' ')[-1] if ana else '' }}"
+                        "{% set g = state_attr('sensor.ducks_feed', 'g') or {} %}"
+                        "{% set lg = (g.get('last_goal', '') | default('') | trim) %}"
+                        "{% if lg.startswith('ANA ') %}"
+                        "{{ lg.split(' ')[1] | lower | trim }}"
+                        "{% else %}{% endif %}"
                     ),
                 }
             },
@@ -62,35 +64,54 @@ def main():
                         "conditions": [{"condition": "template", "value_template": "{{ trigger.payload == 'goal' }}"}],
                         "sequence": [
                             {"action": "mqtt.publish", "data": {"topic": f"{CLK_PFX}/cmd/audio/play", "payload": '"ducks_horn"'}},
-                            {"action": "media_player.select_source", "target": {"entity_id": sp_entity}, "data": {"source": "Bedroom Echo Flex"}},
+                            {"action": "media_player.select_source", "target": {"entity_id": sp_entity}, "data": {"source": "Bedroom Echo Flex"}, "continue_on_error": True},
                             {"delay": {"seconds": 3}},
-                            {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": goal_cfg["spotify_uri"], "media_content_type": "music"}},
-                            {"delay": {"milliseconds": 1200}},
-                            {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": goal_cfg["start"]}},
+                            {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": goal_cfg["spotify_uri"], "media_content_type": "music"}, "continue_on_error": True},
+                            {"wait_template": "{{ is_state('" + sp_entity + "', 'playing') }}", "timeout": {"seconds": 4}, "continue_on_timeout": True},
+                            *(
+                                [
+                                    {"delay": {"milliseconds": 800}},
+                                    {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": goal_cfg["start"]}, "continue_on_error": True},
+                                ]
+                                if goal_cfg["start"] > 0
+                                else []
+                            ),
                             {"delay": {"seconds": int(goal_cfg["duration"])}},
+                            {
+                                "variables": {
+                                    "scorer": (
+                                        "{% set g = state_attr('sensor.ducks_feed', 'g') or {} %}"
+                                        "{% set lg = (g.get('last_goal', '') | default('') | trim) %}"
+                                        "{% if lg.startswith('ANA ') %}"
+                                        "{{ lg.split(' ')[1] | lower | trim }}"
+                                        "{% else %}{% endif %}"
+                                    ),
+                                }
+                            },
                             {
                                 "if": [{"condition": "template", "value_template": "{{ scorer in players }}"}],
                                 "then": [
-                                    {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": "{{ players[scorer].uri }}", "media_content_type": "music"}},
-                                    {"delay": {"milliseconds": 1200}},
-                                    {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": "{{ players[scorer].start }}"}},
+                                    {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": "{{ players[scorer].uri }}", "media_content_type": "music"}, "continue_on_error": True},
+                                    {"delay": {"milliseconds": 1500}},
+                                    {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": "{{ players[scorer].start }}"}, "continue_on_error": True},
                                     {"delay": {"seconds": "{{ players[scorer].dur }}"}},
                                 ],
                             },
-                            {"action": "media_player.media_pause", "target": {"entity_id": sp_entity}},
+                            {"action": "media_player.media_pause", "target": {"entity_id": sp_entity}, "continue_on_error": True},
                         ],
                     },
                     {
                         "conditions": [{"condition": "template", "value_template": "{{ trigger.payload == 'win' }}"}],
                         "sequence": [
                             {"action": "mqtt.publish", "data": {"topic": f"{CLK_PFX}/cmd/audio/play", "payload": '"ducks_horn"'}},
-                            {"action": "media_player.select_source", "target": {"entity_id": sp_entity}, "data": {"source": "Bedroom Echo Flex"}},
+                            {"action": "media_player.select_source", "target": {"entity_id": sp_entity}, "data": {"source": "Bedroom Echo Flex"}, "continue_on_error": True},
                             {"delay": {"seconds": 3}},
-                            {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": win_cfg["spotify_uri"], "media_content_type": "music"}},
-                            {"delay": {"milliseconds": 1200}},
-                            {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": win_cfg["start"]}},
+                            {"action": "media_player.play_media", "target": {"entity_id": sp_entity}, "data": {"media_content_id": win_cfg["spotify_uri"], "media_content_type": "music"}, "continue_on_error": True},
+                            {"wait_template": "{{ is_state('" + sp_entity + "', 'playing') }}", "timeout": {"seconds": 4}, "continue_on_timeout": True},
+                            {"delay": {"milliseconds": 800}},
+                            {"action": "media_player.media_seek", "target": {"entity_id": sp_entity}, "data": {"seek_position": win_cfg["start"]}, "continue_on_error": True},
                             {"delay": {"seconds": int(win_cfg["duration"])}},
-                            {"action": "media_player.media_pause", "target": {"entity_id": sp_entity}},
+                            {"action": "media_player.media_pause", "target": {"entity_id": sp_entity}, "continue_on_error": True},
                         ],
                     },
                 ]

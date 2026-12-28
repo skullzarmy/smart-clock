@@ -102,7 +102,10 @@ class Ducks
     return true
   end
 
-  def on_show() self.show_ms = now_ms() end
+  def on_show()
+    self.show_ms = now_ms()
+    if self.locked rotation.pause() end
+  end
 
   def pub_game(ev)
     if !self.pub_mqtt return end
@@ -116,6 +119,7 @@ class Ducks
 
   def sync_lock()
     var want = self.lock_live && self.is_game_day() && self.is_live()
+    shared.set("live", want)
     if want && !self.locked
       self.locked = true; rotation.show(); rotation.pause()
     elif !want && self.locked
@@ -306,8 +310,8 @@ class Ducks
     end
     var tm = re.search("\"timeRemaining\":\"([^\"]+)\"", b)
     var tstr = tm != nil ? tm[1] : ""
-    var hm = re.search("\"homeTeam\":\\{.*?\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
-    var am = re.search("\"awayTeam\":\\{.*?\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
+    var hm = re.search("\"homeTeam\":\\{[^\\}]*\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
+    var am = re.search("\"awayTeam\":\\{[^\\}]*\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
     var ana_d = self.is_home ? (hm != nil ? hm[1] : "") : (am != nil ? am[1] : "")
     var opp_d = self.is_home ? (am != nil ? am[1] : "") : (hm != nil ? hm[1] : "")
     if ana_d == "PP"
