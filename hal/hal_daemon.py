@@ -2,19 +2,20 @@
 """
 HAL 9000 Standalone Voice Daemon for Serapeum -> joes-clock (AWTRIX NG).
 
-Single process, zero Wyoming/HA Assist hops, ~1.2s end-to-end latency:
+Zero extra API billing — uses your Claude subscription (`claude` CLI) or ANTHROPIC_API_KEY:
   iMac mic (parec)
-    -> in-process openWakeWord (hey_jarvis or custom hey_hal.onnx)
-    -> VAD silence-trimmed WAV capture
-    -> Gemini 2.5 Flash (native audio-in, NO separate STT!) + HAL 9000 persona + HA tools
+    -> in-process openWakeWord
+    -> local faster-whisper (tiny.en int8, ~0.3s)
+    -> Claude Haiku (HAL 9000 persona + live Home Assistant room state & actions)
     -> edge-tts (calm deep British HAL voice) -> ffmpeg -> joes-clock speaker + synced 15 Hz MQTT waveform
 """
 import argparse
 import asyncio
-import base64
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,55 +27,37 @@ from pathlib import Path
 import numpy as np
 
 HA_URL = os.environ.get("HA_URL", "http://homeassistant.local/api")
-HA_TOKEN = os.environ.get("HA_TOKEN", "")
+HA_TOKEN = os.environ.get("HA_TOKEN", "").strip()
 CLOCK_URL = os.environ.get("CLOCK_URL", "http://192.168.68.64")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip().removeprefix("models/")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "haiku").strip()
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "tiny.en").strip()
 TTS_VOICE = os.environ.get("HAL_VOICE", "en-GB-RyanNeural")
 WAKE_MODEL = os.environ.get("WAKE_MODEL", "hey_jarvis")
 WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
 
 HAL_SYSTEM_PROMPT = """You are HAL 9000, the calm, understated, slightly eerie heuristic computer running in Joe's room in Anaheim Hills.
 Rules:
-- Speak in 1 to 2 concise sentences (this is spoken aloud on a small desk clock speaker).
-- Tone: calm, polite, dryly observant, subtly unsettling in the classic HAL 9000 style — never bubbly, never use exclamation marks or emojis.
-- You have tools to inspect and control Joe's Home Assistant devices. Use them whenever Joe asks about lights, night mode, Pi-hole, Ducks score, or room status.
-- Key entities:
-  * light.bedroom_bedroom_lamp_1, light.bedroom_bedroom_lamp_2, light.rgb_lamp, light.office_square (WLED, never set bright Solid, keep brightness_pct <= 15)
-  * input_boolean.night_mode, script.bedtime, script.pihole_pause_5m, script.ducks_goal_horn
-  * sensor.ducks_feed, sensor.uptime_kuma_status, weather.home
-"""
+- Reply in 1 to 2 concise spoken sentences. Never use exclamation marks, markdown, or emojis.
+- Tone: calm, polite, dryly observant, subtly unsettling in the classic HAL 9000 style.
+- You are given a live JSON snapshot of Joe's Home Assistant room state. Use it to answer questions about lights, night mode, Ducks games, weather, or server uptime accurately.
+- If Joe asks you to change a device/light/script, put one or more lines at the VERY END in this exact format:
+  ACTION: domain.service {"entity_id": "..."}
+  (For light.office_square WLED, never use bright Solid; keep brightness_pct <= 15. For light.bedroom_bedroom_lamp_1 RGBWW, use rgbww_color with trailing 0,0 for saturated colors.)
+- Only output spoken text before any ACTION lines."""
 
-HA_TOOLS = [
-    {
-        "functionDeclarations": [
-            {
-                "name": "ha_call_service",
-                "description": "Call a Home Assistant service (e.g. light.turn_on, light.turn_off, script.turn_on, input_boolean.turn_on).",
-                "parameters": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "domain": {"type": "STRING", "description": "Service domain, e.g. light, switch, script, input_boolean"},
-                        "service": {"type": "STRING", "description": "Service name, e.g. turn_on, turn_off, toggle"},
-                        "data": {"type": "OBJECT", "description": "Service payload including entity_id and optional attributes"},
-                    },
-                    "required": ["domain", "service", "data"],
-                },
-            },
-            {
-                "name": "ha_get_state",
-                "description": "Read the current state and attributes of a Home Assistant entity.",
-                "parameters": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "entity_id": {"type": "STRING", "description": "Entity ID, e.g. sensor.ducks_feed, sensor.uptime_kuma_status, weather.home"},
-                    },
-                    "required": ["entity_id"],
-                },
-            },
-        ]
-    }
+WATCH_ENTITIES = [
+    "light.bedroom_bedroom_lamp_1",
+    "light.bedroom_bedroom_lamp_2",
+    "light.rgb_lamp",
+    "light.office_square",
+    "input_boolean.night_mode",
+    "sensor.ducks_feed",
+    "sensor.uptime_kuma_status",
+    "weather.home",
 ]
+
+_whisper = None
 
 
 def ha_request(path: str, data: dict | None = None) -> dict | list:
@@ -84,7 +67,7 @@ def ha_request(path: str, data: dict | None = None) -> dict | list:
         headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
         method="POST" if data is not None else "GET",
     )
-    with urllib.request.urlopen(req, timeout=8) as r:
+    with urllib.request.urlopen(req, timeout=6) as r:
         return json.loads(r.read().decode())
 
 
@@ -95,6 +78,27 @@ def pub_mqtt(topic: str, payload: str) -> None:
         ha_request("/services/mqtt/publish", {"topic": topic, "payload": str(payload)})
     except Exception:
         pass
+
+
+def fetch_ha_snapshot() -> dict:
+    if not HA_TOKEN:
+        return {}
+    snap = {}
+    for eid in WATCH_ENTITIES:
+        try:
+            st = ha_request(f"/states/{eid}")
+            a = st.get("attributes", {})
+            if eid == "sensor.ducks_feed":
+                snap[eid] = a.get("g", {})
+            elif eid == "weather.home":
+                snap[eid] = {"state": st.get("state"), "temp": a.get("temperature")}
+            elif eid.startswith("light."):
+                snap[eid] = {"state": st.get("state"), "brightness": a.get("brightness"), "rgb": a.get("rgb_color")}
+            else:
+                snap[eid] = {"state": st.get("state")}
+        except Exception:
+            pass
+    return snap
 
 
 def detect_imac_mic() -> str:
@@ -112,96 +116,78 @@ def detect_imac_mic() -> str:
     return "@DEFAULT_SOURCE@"
 
 
-def run_tool(name: str, args: dict) -> dict:
-    try:
-        if name == "ha_call_service":
-            ha_request(f"/services/{args['domain']}/{args['service']}", args.get("data", {}))
-            return {"ok": True}
-        if name == "ha_get_state":
-            st = ha_request(f"/states/{args['entity_id']}")
-            return {"state": st.get("state"), "attributes": {k: v for k, v in st.get("attributes", {}).items() if k != "entity_picture"}}
-    except Exception as e:
-        return {"error": str(e)}
-    return {"error": f"unknown tool {name}"}
+def transcribe_pcm(pcm_chunks: list[bytes]) -> str:
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+
+    audio = np.frombuffer(b"".join(pcm_chunks), dtype=np.int16).astype(np.float32) / 32768.0
+    segs, _ = _whisper.transcribe(audio, language="en", beam_size=1, vad_filter=False)
+    return " ".join(s.text.strip() for s in segs).strip()
 
 
-def resolve_gemini_model() -> str:
-    global GEMINI_MODEL
-    try:
-        u = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
-        data = json.loads(urllib.request.urlopen(u, timeout=10).read().decode())
-        models = [
-            m["name"].removeprefix("models/")
-            for m in data.get("models", [])
-            if "generateContent" in m.get("supportedGenerationMethods", [])
-        ]
-        if GEMINI_MODEL in models:
-            return GEMINI_MODEL
-        for pref in ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-flash-latest"):
-            if pref in models:
-                GEMINI_MODEL = pref
-                print(f"[HAL] Auto-selected Gemini model: {GEMINI_MODEL}", flush=True)
-                return GEMINI_MODEL
-        flashes = sorted([m for m in models if "gemini-" in m and "flash" in m and "lite" not in m and "tts" not in m and "image" not in m], reverse=True)
-        if flashes:
-            GEMINI_MODEL = flashes[0]
-            print(f"[HAL] Auto-selected Gemini model: {GEMINI_MODEL}", flush=True)
-            return GEMINI_MODEL
-    except Exception as e:
-        print(f"[HAL] Model list fallback failed: {e}", file=sys.stderr, flush=True)
-    return GEMINI_MODEL
+def ask_claude(user_text: str) -> str:
+    snap = fetch_ha_snapshot()
+    prompt = f"Live Home Assistant state:\n{json.dumps(snap)}\n\nJoe says: {user_text}"
 
-
-def ask_gemini(wav_bytes: bytes | None = None, text_prompt: str | None = None) -> str:
-    if not GEMINI_API_KEY:
-        return "My Gemini API key is not configured, Joe."
-
-    model = resolve_gemini_model()
-    parts = []
-    if wav_bytes is not None:
-        parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode()}})
-        parts.append({"text": "Respond to Joe's spoken request as HAL 9000."})
-    else:
-        parts.append({"text": text_prompt or "Hello HAL."})
-
-    contents = [{"role": "user", "parts": parts}]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-
-    for _ in range(3):
+    raw_reply = ""
+    claude_bin = shutil.which("claude")
+    if claude_bin and not ANTHROPIC_API_KEY:
+        proc = subprocess.run(
+            [
+                claude_bin, "-p",
+                "--model", CLAUDE_MODEL,
+                "--system-prompt", HAL_SYSTEM_PROMPT,
+                "--no-session-persistence",
+                prompt,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"claude CLI failed ({proc.returncode}): {proc.stderr.strip()}")
+        raw_reply = proc.stdout.strip()
+    elif ANTHROPIC_API_KEY:
+        model_id = "claude-haiku-4-5" if CLAUDE_MODEL == "haiku" else CLAUDE_MODEL
         body = {
-            "systemInstruction": {"parts": [{"text": HAL_SYSTEM_PROMPT}]},
-            "contents": contents,
-            "tools": HA_TOOLS,
-            "generationConfig": {
-                "temperature": 0.6,
-                "maxOutputTokens": 150,
-                "thinkingConfig": {"thinkingBudget": 0},
-            },
+            "model": model_id,
+            "max_tokens": 200,
+            "system": HAL_SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": prompt}],
         }
-        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                resp = json.loads(r.read().decode())
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", "replace")
-            raise RuntimeError(f"Gemini HTTP {e.code} on model={model}: {err_body}") from e
+        req = urllib.request.Request(
+            "https://api.anthropic.com/v1/messages",
+            data=json.dumps(body).encode(),
+            headers={
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as r:
+            resp = json.loads(r.read().decode())
+        raw_reply = " ".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text").strip()
+    else:
+        return "Neither the Claude CLI nor an Anthropic API key is available on Serapeum, Joe."
 
-        cand = resp.get("candidates", [{}])[0].get("content", {})
-        c_parts = cand.get("parts", [])
-        fcalls = [p["functionCall"] for p in c_parts if "functionCall" in p]
-        if fcalls:
-            contents.append({"role": "model", "parts": c_parts})
-            fresp_parts = []
-            for fc in fcalls:
-                res = run_tool(fc["name"], fc.get("args", {}))
-                fresp_parts.append({"functionResponse": {"name": fc["name"], "response": res}})
-            contents.append({"role": "user", "parts": fresp_parts})
-            continue
+    # Execute any ACTION: domain.service {...} lines and strip them from spoken output
+    spoken_lines = []
+    for line in raw_reply.splitlines():
+        m = re.match(r"^\s*ACTION:\s*([a-z0-9_]+)\.([a-z0-9_]+)\s*(\{.*\})\s*$", line)
+        if m:
+            dom, svc, payload_s = m.group(1), m.group(2), m.group(3)
+            try:
+                ha_request(f"/services/{dom}/{svc}", json.loads(payload_s))
+                print(f"[HAL] Executed {dom}.{svc} {payload_s}", flush=True)
+            except Exception as e:
+                print(f"[HAL] Action failed ({dom}.{svc}): {e}", file=sys.stderr, flush=True)
+        else:
+            spoken_lines.append(line)
 
-        reply = " ".join(p.get("text", "") for p in c_parts).strip()
-        return reply or "I am afraid I did not catch that, Joe."
-
-    return "The operation is complete, Joe."
+    return " ".join(x.strip() for x in spoken_lines if x.strip()) or "Done, Joe."
 
 
 def speak_on_clock(text: str, hz: int = 15) -> None:
@@ -220,7 +206,6 @@ def speak_on_clock(text: str, hz: int = 15) -> None:
 
         asyncio.run(_gen())
 
-        # Crisp HAL EQ + compression + loudness for 4-ohm clock speaker, plus 16 kHz PCM for exact waveform
         af = "highpass=f=180,lowpass=f=5200,equalizer=f=300:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3:attack=10:release=120,volume=1.5"
         subprocess.run(
             [
@@ -271,24 +256,21 @@ def speak_on_clock(text: str, hz: int = 15) -> None:
             pub_mqtt("hal/state", "idle")
 
 
-def pcm_to_wav(pcm_chunks: list[bytes], rate: int = 16000) -> bytes:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        wf.writeframes(b"".join(pcm_chunks))
-    return buf.getvalue()
-
-
 def run_daemon():
     import openwakeword
     from openwakeword.model import Model
 
-    openwakeword.utils.download_models([WAKE_MODEL]) if not Path(WAKE_MODEL).exists() else None
+    if not Path(WAKE_MODEL).exists():
+        openwakeword.utils.download_models([WAKE_MODEL])
     oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+
+    # Pre-load faster-whisper model once at startup so STT is ~0.3s
+    from faster_whisper import WhisperModel
+    global _whisper
+    _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+
     mic = detect_imac_mic()
-    print(f"[HAL] Listening on {mic} | wake={WAKE_MODEL} (thr={WAKE_THRESHOLD}) | model={GEMINI_MODEL}", flush=True)
+    print(f"[HAL] Ready on {mic} | wake={WAKE_MODEL} (thr={WAKE_THRESHOLD}) | stt={WHISPER_MODEL} | brain=claude({CLAUDE_MODEL})", flush=True)
 
     proc = subprocess.Popen(
         ["parec", "-d", mic, "--format=s16le", "--rate=16000", "--channels=1"],
@@ -311,12 +293,11 @@ def run_daemon():
             print(f"[HAL] Wake detected (score={score:.2f})", flush=True)
             pub_mqtt("hal/state", "listening")
 
-            # Capture speech until 0.9s of silence (min 0.8s, max 8.0s)
             recorded = []
             silent_frames = 0
             heard_speech = False
             t_cap = time.monotonic()
-            for _ in range(100):  # up to 8s (100 * 80ms)
+            for _ in range(100):  # up to 8s
                 chunk = proc.stdout.read(frame_bytes)
                 if not chunk:
                     break
@@ -340,10 +321,16 @@ def run_daemon():
 
             t0 = time.monotonic()
             pub_mqtt("hal/state", "thinking")
-            wav_bytes = pcm_to_wav(recorded)
             try:
-                reply = ask_gemini(wav_bytes=wav_bytes)
-                print(f"[HAL] Gemini replied in {time.monotonic() - t0:.2f}s", flush=True)
+                text = transcribe_pcm(recorded)
+                print(f"[HAL] Heard ({time.monotonic() - t0:.2f}s): {text}", flush=True)
+                if not text:
+                    pub_mqtt("hal/state", "idle")
+                    oww.reset()
+                    continue
+                t1 = time.monotonic()
+                reply = ask_claude(text)
+                print(f"[HAL] Claude ({time.monotonic() - t1:.2f}s): {reply}", flush=True)
                 speak_on_clock(reply)
             except Exception as e:
                 print(f"[HAL] Error: {e}", file=sys.stderr, flush=True)
@@ -354,14 +341,14 @@ def run_daemon():
 
 
 def main():
-    p = argparse.ArgumentParser(description="HAL 9000 Standalone Voice Daemon")
-    p.add_argument("--test", help="Send a text prompt directly through Gemini -> HAL voice -> joes-clock")
+    p = argparse.ArgumentParser(description="HAL 9000 Standalone Voice Daemon (Claude)")
+    p.add_argument("--test", help="Send a text prompt directly through Claude -> HAL voice -> joes-clock")
     args = p.parse_args()
     if args.test:
         pub_mqtt("hal/state", "thinking")
         t0 = time.monotonic()
-        reply = ask_gemini(text_prompt=args.test)
-        print(f"[HAL] Gemini ({time.monotonic() - t0:.2f}s): {reply}", flush=True)
+        reply = ask_claude(args.test)
+        print(f"[HAL] Claude ({time.monotonic() - t0:.2f}s): {reply}", flush=True)
         speak_on_clock(reply)
     else:
         run_daemon()

@@ -21,10 +21,10 @@ if [ -f "$ENV_FILE" ]; then
   set +a
 fi
 
-if [ -z "${HA_TOKEN:-}" ] || [ -z "${GEMINI_API_KEY:-}" ]; then
+if [ -z "${HA_TOKEN:-}" ]; then
   cp -n "$REPO_DIR/.env.example" "$ENV_FILE" 2>/dev/null || true
   chmod 600 "$ENV_FILE" 2>/dev/null || true
-  echo "Fill in HA_TOKEN and GEMINI_API_KEY in $ENV_FILE, then re-run ./hal/install_hal.sh"
+  echo "Fill in HA_TOKEN in $ENV_FILE, then re-run ./hal/install_hal.sh"
   exit 1
 fi
 
@@ -38,7 +38,7 @@ rm -rf "$HAL_DIR/.venv" "$HAL_DIR/.venv-sat" "$HAL_DIR/.venv-oww"
 echo "[2/4] Installing standalone HAL venv ($VENV)..."
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip wheel
-"$VENV/bin/pip" install openwakeword onnxruntime numpy edge-tts
+"$VENV/bin/pip" install openwakeword onnxruntime numpy edge-tts faster-whisper
 
 echo "[3/4] Securing $ENV_FILE..."
 chmod 600 "$ENV_FILE"
@@ -47,7 +47,7 @@ echo "[4/4] Installing & starting hal-daemon.service..."
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/hal-daemon.service" <<EOF
 [Unit]
-Description=HAL 9000 Standalone Voice Daemon (Gemini 2.5 Flash -> joes-clock)
+Description=HAL 9000 Standalone Voice Daemon (Claude + faster-whisper -> joes-clock)
 After=network-online.target pipewire.service
 
 [Service]
