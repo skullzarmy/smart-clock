@@ -34,7 +34,7 @@ CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "haiku").strip()
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "tiny.en").strip()
 TTS_VOICE = os.environ.get("HAL_VOICE", "en-GB-RyanNeural")
 WAKE_MODEL = os.environ.get("WAKE_MODEL", str(Path(__file__).parent / "models" / "hey_hal.onnx"))
-WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
+WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.03"))
 
 HAL_SYSTEM_PROMPT = """You are HAL 9000, the calm, understated, slightly eerie heuristic computer running in Joe's room in Anaheim Hills.
 Rules:
@@ -286,6 +286,7 @@ def run_daemon():
     )
     frame_bytes = 1280 * 2  # 80ms @ 16kHz mono s16le
 
+    noise_floor = 700.0
     try:
         while True:
             raw = proc.stdout.read(frame_bytes)
@@ -293,12 +294,16 @@ def run_daemon():
                 time.sleep(0.05)
                 continue
             samples = np.frombuffer(raw, dtype=np.int16)
+            frame_rms = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2)))
             preds = oww.predict(samples)
             score = max(preds.values()) if preds else 0.0
             if score < WAKE_THRESHOLD:
+                if frame_rms < noise_floor * 1.5:
+                    noise_floor = noise_floor * 0.96 + frame_rms * 0.04
                 continue
 
-            print(f"[HAL] Wake detected (score={score:.2f})", flush=True)
+            speech_thr = max(1100.0, noise_floor * 1.75)
+            print(f"[HAL] Wake detected (score={score:.3f}, floor={noise_floor:.0f}, speech_thr={speech_thr:.0f})", flush=True)
             pub_mqtt("hal/state", "listening")
 
             recorded = []
@@ -312,12 +317,12 @@ def run_daemon():
                 recorded.append(chunk)
                 arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
                 rms = float(np.sqrt(np.mean(arr * arr)))
-                if rms > 350.0:
+                if rms > speech_thr:
                     heard_speech = True
                     silent_frames = 0
                 else:
                     silent_frames += 1
-                if heard_speech and silent_frames >= 11 and (time.monotonic() - t_cap) >= 0.8:
+                if heard_speech and silent_frames >= 10 and (time.monotonic() - t_cap) >= 0.8:
                     break
                 if not heard_speech and silent_frames >= 35:
                     break
