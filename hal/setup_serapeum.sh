@@ -13,15 +13,20 @@ fi
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HAL_DIR="$REPO_DIR/hal"
-VENV_DIR="$HAL_DIR/.venv"
+VENV_SAT="$HAL_DIR/.venv-sat"
+VENV_OWW="$HAL_DIR/.venv-oww"
 MIC_SOURCE="${MIC_SOURCE:-alsa_input.pci-0000_00_1b.0.analog-stereo}"
 WAKE_MODEL="${WAKE_MODEL:-hey_jarvis}"
 CLOCK_URL="${CLOCK_URL:-http://192.168.68.64}"
 
-echo "[1/4] Creating Python venv in $VENV_DIR..."
-python3 -m venv "$VENV_DIR"
-"$VENV_DIR/bin/pip" install --upgrade pip wheel
-"$VENV_DIR/bin/pip" install "git+https://github.com/rhasspy/wyoming-satellite.git" "git+https://github.com/rhasspy/wyoming-openwakeword.git"
+echo "[1/4] Creating isolated Python venvs (satellite + openWakeWord)..."
+python3 -m venv "$VENV_SAT"
+"$VENV_SAT/bin/pip" install --upgrade pip wheel
+"$VENV_SAT/bin/pip" install "git+https://github.com/rhasspy/wyoming-satellite.git"
+
+python3 -m venv "$VENV_OWW"
+"$VENV_OWW/bin/pip" install --upgrade pip wheel
+"$VENV_OWW/bin/pip" install "git+https://github.com/rhasspy/wyoming-openwakeword.git"
 
 echo "[2/4] Writing environment file ($HAL_DIR/.env)..."
 cat > "$HAL_DIR/.env" <<EOF
@@ -41,7 +46,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$VENV_DIR/bin/wyoming-openwakeword --uri tcp://127.0.0.1:10400 --preload-model $WAKE_MODEL
+ExecStart=$VENV_OWW/bin/wyoming-openwakeword --uri tcp://127.0.0.1:10400 --preload-model $WAKE_MODEL
 Restart=always
 RestartSec=3
 
@@ -58,7 +63,7 @@ Wants=hal-openwakeword.service
 [Service]
 Type=simple
 EnvironmentFile=$HAL_DIR/.env
-ExecStart=$VENV_DIR/bin/wyoming-satellite \
+ExecStart=$VENV_SAT/bin/wyoming-satellite \
   --name "HAL 9000" \
   --uri tcp://0.0.0.0:10700 \
   --mic-command "parec -d $MIC_SOURCE --format=s16le --rate=16000 --channels=1" \
