@@ -259,9 +259,16 @@ def speak_on_clock(text: str, hz: int = 15) -> None:
 
 
 def run_daemon():
+    import inspect
     from openwakeword.model import Model
 
-    oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+    sig = inspect.signature(Model.__init__).parameters
+    if "wakeword_models" in sig:
+        oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+    elif "wakeword_model_paths" in sig:
+        oww = Model(wakeword_model_paths=[WAKE_MODEL], inference_framework="onnx")
+    else:
+        oww = Model(inference_framework="onnx")
 
     # Pre-load faster-whisper model once at startup so STT is ~0.3s
     from faster_whisper import WhisperModel
