@@ -5,16 +5,25 @@ set -euo pipefail
 #   iMac mic -> in-process openWakeWord -> Gemini 2.5 Flash (native audio + HA tools)
 #   -> edge-tts (calm deep HAL voice) -> joes-clock speaker + synced red eye waveform.
 
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HAL_DIR="$REPO_DIR/hal"
+ENV_FILE="$HAL_DIR/.env"
+VENV="$HAL_DIR/.venv-hal"
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+
 if [ -z "${HA_TOKEN:-}" ] || [ -z "${GEMINI_API_KEY:-}" ]; then
-  echo "ERROR: Export HA_TOKEN and GEMINI_API_KEY first:"
-  echo "  export HA_TOKEN='...'"
-  echo "  export GEMINI_API_KEY='...'"
+  cp -n "$HAL_DIR/.env.example" "$ENV_FILE" 2>/dev/null || true
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  echo "Fill in HA_TOKEN and GEMINI_API_KEY in $ENV_FILE, then re-run ./hal/install_hal.sh"
   exit 1
 fi
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HAL_DIR="$REPO_DIR/hal"
-VENV="$HAL_DIR/.venv-hal"
 WAKE_MODEL="${WAKE_MODEL:-hey_jarvis}"
 
 echo "[1/4] Stopping old Wyoming satellite services (if any)..."
@@ -25,18 +34,8 @@ python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip wheel
 "$VENV/bin/pip" install openwakeword onnxruntime numpy edge-tts
 
-echo "[3/4] Writing $HAL_DIR/.env..."
-cat > "$HAL_DIR/.env" <<EOF
-HA_URL=http://homeassistant.local/api
-HA_TOKEN=$HA_TOKEN
-CLOCK_URL=http://192.168.68.64
-GEMINI_API_KEY=$GEMINI_API_KEY
-GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
-HAL_VOICE=${HAL_VOICE:-en-GB-RyanNeural}
-WAKE_MODEL=$WAKE_MODEL
-WAKE_THRESHOLD=${WAKE_THRESHOLD:-0.45}
-EOF
-chmod 600 "$HAL_DIR/.env"
+echo "[3/4] Securing $ENV_FILE..."
+chmod 600 "$ENV_FILE"
 
 echo "[4/4] Installing & starting hal-daemon.service..."
 mkdir -p "$HOME/.config/systemd/user"
