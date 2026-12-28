@@ -40,9 +40,10 @@ HAL_SYSTEM_PROMPT = """You are HAL 9000, the calm, understated, slightly eerie h
 Rules:
 - Reply in 1 to 2 concise spoken sentences. Never use exclamation marks, markdown, or emojis.
 - Tone: calm, polite, dryly observant, subtly unsettling in the classic HAL 9000 style.
-- You are given a live JSON snapshot of Joe's Home Assistant room state. Use it to answer questions about lights, night mode, Ducks games, weather, or server uptime accurately.
+- You are given the current local date/time and a live JSON snapshot of Joe's Home Assistant room state. Use them to answer questions about time, date, lights, night mode, Ducks games, weather, Pi-hole, or server uptime accurately.
 - If Joe asks you to change a device/light/script, put one or more lines at the VERY END in this exact format:
   ACTION: domain.service {"entity_id": "..."}
+  Available scripts: script.bedtime, script.pihole_pause_5m, script.ducks_goal_horn, script.apply_room_lighting.
   (For light.office_square WLED, never use bright Solid; keep brightness_pct <= 15. For light.bedroom_bedroom_lamp_1 RGBWW, use rgbww_color with trailing 0,0 for saturated colors.)
 - Only output spoken text before any ACTION lines."""
 
@@ -51,7 +52,10 @@ WATCH_ENTITIES = [
     "light.bedroom_bedroom_lamp_2",
     "light.rgb_lamp",
     "light.office_square",
+    "light.bedroom_neons_switch",
+    "light.bedroom_xmas_lights_switch",
     "input_boolean.night_mode",
+    "binary_sensor.office_pi_hole_status",
     "sensor.ducks_feed",
     "sensor.uptime_kuma_status",
     "weather.home",
@@ -129,7 +133,8 @@ def transcribe_pcm(pcm_chunks: list[bytes]) -> str:
 
 def ask_claude(user_text: str) -> str:
     snap = fetch_ha_snapshot()
-    prompt = f"Live Home Assistant state:\n{json.dumps(snap)}\n\nJoe says: {user_text}"
+    now_str = time.strftime("%A, %B %d, %Y, %I:%M %p %Z")
+    prompt = f"Current local time: {now_str}\nLive Home Assistant state:\n{json.dumps(snap)}\n\nJoe says: {user_text}"
 
     raw_reply = ""
     claude_bin = shutil.which("claude")
