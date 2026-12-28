@@ -33,7 +33,7 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "haiku").strip()
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "tiny.en").strip()
 TTS_VOICE = os.environ.get("HAL_VOICE", "en-GB-RyanNeural")
-WAKE_MODEL = os.environ.get("WAKE_MODEL", "hey_jarvis")
+WAKE_MODEL = os.environ.get("WAKE_MODEL", str(Path(__file__).parent / "models" / "hey_hal.onnx"))
 WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
 
 HAL_SYSTEM_PROMPT = """You are HAL 9000, the calm, understated, slightly eerie heuristic computer running in Joe's room in Anaheim Hills.
@@ -138,6 +138,7 @@ def ask_claude(user_text: str) -> str:
             [
                 claude_bin, "-p",
                 "--model", CLAUDE_MODEL,
+                "--tools", "",
                 "--system-prompt", HAL_SYSTEM_PROMPT,
                 "--no-session-persistence",
                 prompt,
@@ -147,7 +148,8 @@ def ask_claude(user_text: str) -> str:
             timeout=25,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"claude CLI failed ({proc.returncode}): {proc.stderr.strip()}")
+            err = (proc.stderr or proc.stdout).strip()
+            raise RuntimeError(f"claude CLI failed ({proc.returncode}): {err}")
         raw_reply = proc.stdout.strip()
     elif ANTHROPIC_API_KEY:
         model_id = "claude-haiku-4-5" if CLAUDE_MODEL == "haiku" else CLAUDE_MODEL
@@ -262,6 +264,9 @@ def run_daemon():
 
     if not Path(WAKE_MODEL).exists():
         openwakeword.utils.download_models([WAKE_MODEL])
+    else:
+        # Ensure openWakeWord's base melspectrogram/embedding models are present for custom .onnx wake words
+        openwakeword.utils.download_models()
     oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
 
     # Pre-load faster-whisper model once at startup so STT is ~0.3s
