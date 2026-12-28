@@ -92,7 +92,9 @@ def main():
             stdin_data = None
         else:
             stdin_data = sys.stdin.buffer.read()
+            print(f"[HAL] received {len(stdin_data)} bytes of PCM (rate={args.rate} ch={args.channels})", file=sys.stderr, flush=True)
             if not stdin_data:
+                print("[HAL] empty PCM from wyoming-satellite, aborting", file=sys.stderr, flush=True)
                 return
             in_args = [
                 "-f", "s16le",
@@ -120,10 +122,10 @@ def main():
             return
 
         # 2. Upload MP3 to joes-clock
+        print(f"[HAL] encoded {mp3_path.stat().st_size}B MP3 ({len(levels)} env frames), uploading to {CLOCK_URL}", file=sys.stderr, flush=True)
         subprocess.run(
             ["curl", "-sS", "-f", "-m", "8", "-X", "POST", f"{CLOCK_URL}/api/v1/audio/mp3", "-F", f"file=@{mp3_path}"],
             check=True,
-            stdout=subprocess.DEVNULL,
         )
 
         # 3. Start playback on joes-clock & lock HAL eye in speaking mode
