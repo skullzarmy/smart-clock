@@ -1,0 +1,4 @@
+hal/.venv/
+hal/.env
+__pycache__/
+*.pyc
