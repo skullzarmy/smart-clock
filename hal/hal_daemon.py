@@ -29,7 +29,7 @@ HA_URL = os.environ.get("HA_URL", "http://homeassistant.local/api")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 CLOCK_URL = os.environ.get("CLOCK_URL", "http://192.168.68.64")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 TTS_VOICE = os.environ.get("HAL_VOICE", "en-GB-RyanNeural")
 WAKE_MODEL = os.environ.get("WAKE_MODEL", "hey_jarvis")
 WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
@@ -125,10 +125,37 @@ def run_tool(name: str, args: dict) -> dict:
     return {"error": f"unknown tool {name}"}
 
 
+def resolve_gemini_model() -> str:
+    global GEMINI_MODEL
+    try:
+        u = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+        data = json.loads(urllib.request.urlopen(u, timeout=10).read().decode())
+        models = [
+            m["name"].removeprefix("models/")
+            for m in data.get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+        ]
+        if GEMINI_MODEL in models:
+            return GEMINI_MODEL
+        for pref in ("gemini-flash-latest",):
+            if pref in models:
+                GEMINI_MODEL = pref
+                return GEMINI_MODEL
+        flashes = sorted([m for m in models if "gemini-" in m and "flash" in m and "lite" not in m and "tts" not in m and "image" not in m], reverse=True)
+        if flashes:
+            GEMINI_MODEL = flashes[0]
+            print(f"[HAL] Auto-selected Gemini model: {GEMINI_MODEL}", flush=True)
+            return GEMINI_MODEL
+    except Exception as e:
+        print(f"[HAL] Model list fallback failed: {e}", file=sys.stderr, flush=True)
+    return GEMINI_MODEL
+
+
 def ask_gemini(wav_bytes: bytes | None = None, text_prompt: str | None = None) -> str:
     if not GEMINI_API_KEY:
         return "My Gemini API key is not configured, Joe."
 
+    model = resolve_gemini_model()
     parts = []
     if wav_bytes is not None:
         parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode()}})
@@ -137,7 +164,7 @@ def ask_gemini(wav_bytes: bytes | None = None, text_prompt: str | None = None) -
         parts.append({"text": text_prompt or "Hello HAL."})
 
     contents = [{"role": "user", "parts": parts}]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
 
     for _ in range(3):
         body = {
