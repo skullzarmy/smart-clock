@@ -28,8 +28,8 @@ import numpy as np
 HA_URL = os.environ.get("HA_URL", "http://homeassistant.local/api")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 CLOCK_URL = os.environ.get("CLOCK_URL", "http://192.168.68.64")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip().removeprefix("models/")
 TTS_VOICE = os.environ.get("HAL_VOICE", "en-GB-RyanNeural")
 WAKE_MODEL = os.environ.get("WAKE_MODEL", "hey_jarvis")
 WAKE_THRESHOLD = float(os.environ.get("WAKE_THRESHOLD", "0.45"))
@@ -137,9 +137,10 @@ def resolve_gemini_model() -> str:
         ]
         if GEMINI_MODEL in models:
             return GEMINI_MODEL
-        for pref in ("gemini-flash-latest",):
+        for pref in ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-flash-latest"):
             if pref in models:
                 GEMINI_MODEL = pref
+                print(f"[HAL] Auto-selected Gemini model: {GEMINI_MODEL}", flush=True)
                 return GEMINI_MODEL
         flashes = sorted([m for m in models if "gemini-" in m and "flash" in m and "lite" not in m and "tts" not in m and "image" not in m], reverse=True)
         if flashes:
@@ -174,8 +175,12 @@ def ask_gemini(wav_bytes: bytes | None = None, text_prompt: str | None = None) -
             "generationConfig": {"temperature": 0.6, "maxOutputTokens": 180},
         }
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=20) as r:
-            resp = json.loads(r.read().decode())
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                resp = json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", "replace")
+            raise RuntimeError(f"Gemini HTTP {e.code} on model={model}: {err_body}") from e
 
         cand = resp.get("candidates", [{}])[0].get("content", {})
         c_parts = cand.get("parts", [])
