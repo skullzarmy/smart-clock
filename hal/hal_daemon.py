@@ -263,12 +263,14 @@ def run_daemon():
     from openwakeword.model import Model
 
     sig = inspect.signature(Model.__init__).parameters
+    kw = {}
     if "wakeword_models" in sig:
-        oww = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+        kw["wakeword_models"] = [WAKE_MODEL]
     elif "wakeword_model_paths" in sig:
-        oww = Model(wakeword_model_paths=[WAKE_MODEL], inference_framework="onnx")
-    else:
-        oww = Model(inference_framework="onnx")
+        kw["wakeword_model_paths"] = [WAKE_MODEL]
+    if "inference_framework" in sig:
+        kw["inference_framework"] = "onnx"
+    oww = Model(**kw)
 
     # Pre-load faster-whisper model once at startup so STT is ~0.3s
     from faster_whisper import WhisperModel
