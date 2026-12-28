@@ -21,7 +21,7 @@ CLOCK_URL="${CLOCK_URL:-http://192.168.68.64}"
 echo "[1/4] Creating Python venv in $VENV_DIR..."
 python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip wheel
-"$VENV_DIR/bin/pip" install "wyoming-satellite[silerovad]>=1.4.0" "wyoming-openwakeword>=1.10.0"
+"$VENV_DIR/bin/pip" install "git+https://github.com/rhasspy/wyoming-satellite.git" "git+https://github.com/rhasspy/wyoming-openwakeword.git"
 
 echo "[2/4] Writing environment file ($HAL_DIR/.env)..."
 cat > "$HAL_DIR/.env" <<EOF
@@ -62,8 +62,6 @@ ExecStart=$VENV_DIR/bin/wyoming-satellite \
   --name "HAL 9000" \
   --uri tcp://0.0.0.0:10700 \
   --mic-command "parec -d $MIC_SOURCE --format=s16le --rate=16000 --channels=1" \
-  --mic-auto-gain 5 \
-  --mic-noise-suppression 2 \
   --wake-uri tcp://127.0.0.1:10400 \
   --wake-word-name "$WAKE_MODEL" \
   --snd-command "python3 $HAL_DIR/play_on_clock.py --rate 22050 --channels 1 --hal-voice" \
