@@ -30,8 +30,10 @@ fi
 
 WAKE_MODEL="${WAKE_MODEL:-hey_jarvis}"
 
-echo "[1/4] Stopping old Wyoming satellite services (if any)..."
+echo "[1/4] Cleaning up old Wyoming satellite services & venvs (if any)..."
 systemctl --user disable --now hal-satellite.service hal-openwakeword.service 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/hal-satellite.service" "$HOME/.config/systemd/user/hal-openwakeword.service"
+rm -rf "$HAL_DIR/.venv" "$HAL_DIR/.venv-sat" "$HAL_DIR/.venv-oww"
 
 echo "[2/4] Installing standalone HAL venv ($VENV)..."
 python3 -m venv "$VENV"
