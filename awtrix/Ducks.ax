@@ -1,0 +1,444 @@
+# @name    Ducks
+# @desc    Anaheim Ducks live arena scoreboard, scorer detection, goal horn & player goal songs
+# @author  joe
+# @version 3.0
+# @config  lock_live  bool   "Lock screen during live" default=true group="Behavior"
+# @config  poll_live  number "Live refresh"            default=15 min=10 max=120 unit=s group="Behavior"
+# @config  page_sec   slider "Page hold"               default=3  min=2  max=8   unit=s group="Behavior"
+# @config  show_sog   bool   "Show Shots on Goal"      default=true group="Behavior"
+# @config  hide_night bool   "Hide off-live at night"  default=true group="Behavior"
+# @config  live_night bool   "Stay on for live games"  default=true group="Behavior"
+# @config  pub_mqtt   bool   "Publish MQTT events"     default=false group="Behavior"
+# @config  goal_fx    bool   "Goal celebrations"       default=true group="Celebrations"
+# @config  pp_fx      bool   "Power play alert"        default=true group="Celebrations"
+# @config  chicken_fx bool   "Home 4/5G chicken chant" default=true group="Celebrations"
+# @config  win_fx     bool   "Win celebrations"        default=true group="Celebrations"
+# @config  demo       select "Preview celebration"     default=Off options=Off,HornTest,GameStart,Goal,OppGoal,PP,Penalty,Chicken4,Chicken5,Win,GameEnd group="Celebrations"
+# @config  sound_on   bool   "Play goal horn & songs"  default=true group="Audio"
+# @config  clips      text   "Loaded player clips"     default="horn" group="Audio"
+# @config  ana_col    color  "Ducks orange"            default=#F47A38 group="Colors"
+# @config  ana_gold   color  "Ducks gold"              default=#FFB81C group="Colors"
+# @config  score_col  color  "Score text"              default=#FFFFFF group="Colors"
+
+import string
+
+class Ducks
+  var lock_live, poll_live, page_ms, show_sog, hide_night, live_night, pub_mqtt
+  var goal_fx, pp_fx, chicken_fx, win_fx, demo, sound_on, clips
+  var ana_col, ana_gold, score_col, colors
+  var gid, gdate, st, is_home, opp, opp_col
+  var start_s, ana_s, opp_s, ana_sog, opp_sog, pnum, ptype, clk, in_int
+  var sit_txt, sit_mode, last_sit_mode
+  var last_ana, last_opp, won_fx, demo_done, locked, game_live_pub
+  var m_pcs, s_ana, s_opp, sg_ana, sg_opp, p_bdg, c_bdg
+  var show_ms, st_t, lv_t, sit_t, busy
+
+  def init()
+    self.lock_live = store.get("lock_live")
+    self.poll_live = int(store.get("poll_live"))
+    self.page_ms = int(store.get("page_sec")) * 1000
+    self.show_sog = store.get("show_sog")
+    self.hide_night = store.get("hide_night")
+    self.live_night = store.get("live_night")
+    self.pub_mqtt = store.get("pub_mqtt")
+    self.goal_fx = store.get("goal_fx")
+    self.pp_fx = store.get("pp_fx")
+    self.chicken_fx = store.get("chicken_fx")
+    self.win_fx = store.get("win_fx")
+    self.demo = store.get("demo")
+    self.sound_on = store.get("sound_on")
+    self.clips = "," + string.tolower(store.get("clips")) + ","
+    self.ana_col = store.get("ana_col")
+    self.ana_gold = store.get("ana_gold")
+    self.score_col = store.get("score_col")
+    self.colors = {
+      "ANA":0xF47A38,"BOS":0xFFB81C,"BUF":0x0044AA,"CGY":0xD2001C,"CAR":0xCC0000,"CHI":0xCF0A2C,
+      "COL":0x8B263E,"CBJ":0x004499,"DAL":0x00AA55,"DET":0xCE1126,"EDM":0xFF4C00,"FLA":0xC8102E,
+      "LAK":0xA2AAAD,"MIN":0x158844,"MTL":0xAF1E2D,"NSH":0xFFB81C,"NJD":0xCE1126,"NYI":0x0066CC,
+      "NYR":0x0055DD,"OTT":0xDA1A32,"PHI":0xF74902,"PIT":0xFCB514,"SJS":0x0099AA,"SEA":0x68B2C8,
+      "STL":0x0055CC,"TBL":0x0055CC,"TOR":0x0044CC,"UTA":0x6CACE4,"VAN":0x008855,"VGK":0xC4A76A,
+      "WSH":0xC8102E,"WPG":0x3377CC
+    }
+    self.gid = nil; self.gdate = nil; self.st = ""; self.is_home = true
+    self.opp = ""; self.opp_col = 0x888888; self.start_s = ""
+    self.ana_s = 0; self.opp_s = 0; self.ana_sog = 0; self.opp_sog = 0
+    self.pnum = 1; self.ptype = "REG"; self.clk = ""; self.in_int = false
+    self.sit_txt = ""; self.sit_mode = 0; self.last_sit_mode = 0
+    self.last_ana = -1; self.last_opp = -1; self.won_fx = false
+    self.demo_done = false; self.locked = false; self.game_live_pub = false
+    self.m_pcs = nil; self.s_ana = "0"; self.s_opp = "0"
+    self.sg_ana = "0"; self.sg_opp = "0"; self.p_bdg = "P1"; self.c_bdg = ""
+    self.show_ms = 0; self.st_t = 1; self.lv_t = 4; self.sit_t = 8; self.busy = false
+  end
+
+  def pad2(n) return n < 10 ? "0" + str(n) : str(n) end
+  def has_clip(k) return string.find(self.clips, "," + k + ",") >= 0 end
+
+  def play_clip(pref)
+    if !self.sound_on return end
+    if pref != "" && self.has_clip(pref)
+      sound.play("ducks_" + pref)
+    elif self.has_clip("goal")
+      sound.play("ducks_goal")
+    elif self.has_clip("horn")
+      sound.play("ducks_horn")
+    end
+  end
+
+  def is_game_day()
+    if self.gdate == nil || year() < 2020 return false end
+    return self.gdate == str(year()) + "-" + self.pad2(month()) + "-" + self.pad2(day())
+  end
+
+  def is_live() return self.st == "LIVE" || self.st == "CRIT" end
+  def is_final() return self.st == "FINAL" || self.st == "OFF" end
+
+  def should_show()
+    if !self.is_game_day() return false end
+    if shared.get("HourlyGlow.quiet", false)
+      if self.is_live() && self.live_night return true end
+      if self.hide_night return false end
+    end
+    return true
+  end
+
+  def on_show() self.show_ms = now_ms() end
+
+  def pub_game(ev)
+    if !self.pub_mqtt return end
+    var r = (self.opp_col >> 16) & 255
+    var g = (self.opp_col >> 8) & 255
+    var b = self.opp_col & 255
+    var h = self.is_home ? "true" : "false"
+    var w = self.ana_s > self.opp_s ? "true" : "false"
+    mqtt.publish("ducks/game", "{\"state\":\"" + ev + "\",\"home\":" + h + ",\"won\":" + w + ",\"opp\":\"" + self.opp + "\",\"opp_rgb\":[" + str(r) + "," + str(g) + "," + str(b) + "]}")
+  end
+
+  def sync_lock()
+    var want = self.lock_live && self.is_game_day() && self.is_live()
+    if want && !self.locked
+      self.locked = true; rotation.show(); rotation.pause()
+    elif !want && self.locked
+      self.locked = false; rotation.resume()
+    end
+    if self.is_game_day() && self.is_live() && !self.game_live_pub
+      self.game_live_pub = true; self.pub_game("start")
+    elif self.is_final() && self.game_live_pub
+      self.game_live_pub = false; self.pub_game("end")
+    end
+  end
+
+  def fmt_time(utc, off_s)
+    var m = re.search("T(\\d\\d):(\\d\\d):", utc)
+    if m == nil return "" end
+    var off = -8
+    var om = re.search("(-?\\d\\d):", off_s)
+    if om != nil off = int(num(om[1], -8)) end
+    var lh = (int(num(m[1], 0)) + off + 24) % 24
+    var h12 = lh % 12
+    if h12 == 0 h12 = 12 end
+    return str(h12) + ":" + m[2] + (lh < 12 ? "A" : "P")
+  end
+
+  def build_ui()
+    self.opp_col = self.colors.find(self.opp, 0xAAAAAA)
+    self.m_pcs = [[self.is_home ? "v " : "@ ", self.ana_gold], [self.opp, self.opp_col]]
+    self.s_ana = str(self.ana_s); self.s_opp = str(self.opp_s)
+    self.sg_ana = str(self.ana_sog); self.sg_opp = str(self.opp_sog)
+    if self.is_final()
+      self.p_bdg = self.ana_s > self.opp_s ? "W" : "L"
+      self.c_bdg = self.ptype == "REG" ? "FINAL" : "F/" + self.ptype
+    elif self.in_int
+      self.p_bdg = "INT"; self.c_bdg = "INT " + self.clk
+    else
+      self.p_bdg = self.ptype == "SO" ? "SO" : (self.ptype == "OT" ? "OT" : "P" + str(self.pnum))
+      self.c_bdg = self.p_bdg + " " + self.clk
+    end
+  end
+
+  def on_scorer(b, st)
+    var key = ""
+    var disp = ""
+    if b != nil && st == 200
+      # Find every ANA goal block's lastName, keep the latest one
+      var hits = re.matchall("\"lastName\":\\{\"default\":\"[^\"]+\"\\}[^\\[]+?\"teamAbbrev\":\\{\"default\":\"ANA\"\\}", b)
+      if hits != nil && size(hits) > 0
+        var last = hits[size(hits) - 1]
+        var nm = re.search("\"lastName\":\\{\"default\":\"([^\"]+)\"", last)
+        if nm != nil
+          disp = string.toupper(nm[1])
+          key = string.tolower(nm[1])
+        end
+      end
+    end
+    self.play_clip(key)
+    if disp != ""
+      notify({"text":disp + " SCORES!","textColor":self.ana_col,"effect":"Fireworks","wakeup":true})
+    else
+      notify({"text":"DUCKS GOAL!","textColor":self.ana_col,"effect":"Fireworks","wakeup":true})
+    end
+    notify({"text":"ANA " + str(self.ana_s) + "-" + str(self.opp_s) + " " + self.opp,"textColor":0x000000,"effect":"ColorWaves","wakeup":true})
+    rotation.show()
+  end
+
+  def fire_goal()
+    if !self.goal_fx return end
+    if self.pub_mqtt mqtt.publish("ducks/event", "goal") end
+    if self.gid != nil
+      http.get("https://api-web.nhle.com/v1/gamecenter/" + self.gid + "/landing",
+               / b, st -> self.on_scorer(b, st),
+               {"find":"\"scoring\":[","keep":7500,"timeout":10})
+    else
+      self.play_clip("goal")
+      notify({"text":"DUCKS GOAL!","textColor":self.ana_col,"effect":"Fireworks","wakeup":true})
+      notify({"text":"ANA " + str(self.ana_s) + "-" + str(self.opp_s) + " " + self.opp,"textColor":0x000000,"effect":"ColorWaves","wakeup":true})
+      rotation.show()
+    end
+  end
+
+  def fire_chicken(stage)
+    if !self.chicken_fx return end
+    if stage == 4
+      notify({"text":"WE WANT CHICKEN!","textColor":0x000000,"effect":"ColorWaves","wakeup":true})
+    elif stage == 5
+      if self.pub_mqtt mqtt.publish("ducks/event", "chicken") end
+      notify({"text":"FREE CHICKEN!","textColor":0xFF2222,"effect":"Fireworks","wakeup":true})
+      notify({"text":"WE LOVE CHICKEN!","textColor":0x000000,"effect":"ColorWaves","wakeup":true})
+    end
+  end
+
+  def fire_opp_goal()
+    if !self.goal_fx return end
+    if self.pub_mqtt
+      var r = (self.opp_col >> 16) & 255
+      var g = (self.opp_col >> 8) & 255
+      var b = self.opp_col & 255
+      mqtt.publish("ducks/opp_goal", "[" + str(r) + "," + str(g) + "," + str(b) + "]")
+    end
+    notify({"text":self.opp + " GOAL","textColor":self.opp_col,"effect":"Fade","wakeup":true})
+    rotation.show()
+  end
+
+  def fire_win()
+    if !self.win_fx return end
+    if self.pub_mqtt mqtt.publish("ducks/event", "win") end
+    self.play_clip("win")
+    notify({"text":"DUCKS WIN!","textColor":self.ana_col,"effect":"Fireworks","wakeup":true})
+    notify({"text":"ANA " + str(self.ana_s) + "-" + str(self.opp_s) + " " + self.opp,"textColor":0x000000,"effect":"ColorWaves","wakeup":true})
+    notify({"text":"QUACK QUACK!","textColor":0x000000,"effect":"Plasma","wakeup":true})
+    rotation.show()
+  end
+
+  def on_sched(b, st)
+    self.busy = false
+    if b == nil || st != 200 self.st_t = 60 return end
+    var gm = re.search("\"id\":(\\d+)", b)
+    var dm = re.search("\"gameDate\":\"([^\"]+)\"", b)
+    var sm = re.search("\"startTimeUTC\":\"([^\"]+)\"", b)
+    var stm = re.search("\"gameState\":\"([^\"]+)\"", b)
+    var om = re.search("\"clubUTCOffset\":\"([^\"]+)\"", b)
+    if om == nil om = re.search("\"venueUTCOffset\":\"([^\"]+)\"", b) end
+    var am = re.search("\"awayTeam\":\\{.*?\"abbrev\":\"([A-Z]+)\"", b)
+    var hm = re.search("\"homeTeam\":\\{.*?\"abbrev\":\"([A-Z]+)\"", b)
+    if gm == nil || dm == nil || am == nil || hm == nil return end
+    if gm[1] != self.gid
+      self.gid = gm[1]; self.last_ana = -1; self.last_opp = -1; self.won_fx = false
+    end
+    self.gdate = dm[1]
+    if stm != nil self.st = stm[1] end
+    if am[1] == "ANA"
+      self.is_home = false; self.opp = hm[1]
+    else
+      self.is_home = true; self.opp = am[1]
+    end
+    if sm != nil self.start_s = self.fmt_time(sm[1], om != nil ? om[1] : "-08:00") end
+    self.build_ui(); self.sync_lock()
+    if self.is_game_day() self.lv_t = 1 end
+  end
+
+  def on_live(b, st)
+    self.busy = false
+    if b == nil || st != 200 return end
+    var stm = re.search("\"gameState\":\"([^\"]+)\"", b)
+    if stm != nil self.st = stm[1] end
+    var pm = re.search("\"periodDescriptor\":\\{\"number\":(\\d+),\"periodType\":\"([^\"]+)\"", b)
+    if pm != nil self.pnum = int(num(pm[1], 1)); self.ptype = pm[2] end
+    var cm = re.search("\"timeRemaining\":\"([^\"]+)\"", b)
+    if cm != nil self.clk = cm[1] end
+    self.in_int = re.search("\"inIntermission\":true", b) != nil
+    var as_m = re.search("\"awayTeam\":\\{.*?\"score\":(\\d+)", b)
+    var hs_m = re.search("\"homeTeam\":\\{.*?\"score\":(\\d+)", b)
+    var asg = re.search("\"awayTeam\":\\{.*?\"sog\":(\\d+)", b)
+    var hsg = re.search("\"homeTeam\":\\{.*?\"sog\":(\\d+)", b)
+    if asg != nil && hsg != nil
+      var ag = int(num(asg[1], 0)); var hg = int(num(hsg[1], 0))
+      self.ana_sog = self.is_home ? hg : ag; self.opp_sog = self.is_home ? ag : hg
+    end
+    if as_m != nil && hs_m != nil
+      var a = int(num(as_m[1], 0)); var h = int(num(hs_m[1], 0))
+      var na = self.is_home ? h : a; var no = self.is_home ? a : h
+      var prev_ana = self.last_ana; var prev_opp = self.last_opp
+      var scored = prev_ana >= 0 && na > prev_ana
+      var opp_scored = prev_opp >= 0 && no > prev_opp
+      self.ana_s = na; self.opp_s = no; self.last_ana = na; self.last_opp = no
+      self.build_ui(); self.sync_lock()
+      if self.is_final() && na > no && !self.won_fx
+        self.won_fx = true; self.fire_win()
+      elif scored && (self.is_live() || self.is_final())
+        self.fire_goal()
+        if self.is_home
+          if prev_ana < 4 && na == 4 self.fire_chicken(4)
+          elif prev_ana < 5 && na >= 5 self.fire_chicken(5)
+          end
+        end
+      elif opp_scored && (self.is_live() || self.is_final())
+        self.fire_opp_goal()
+      end
+    else
+      self.build_ui(); self.sync_lock()
+    end
+  end
+
+  def on_sit(b, st)
+    self.busy = false
+    if b == nil || st != 200
+      self.sit_mode = 0; self.sit_txt = ""; self.last_sit_mode = 0; return
+    end
+    var tm = re.search("\"timeRemaining\":\"([^\"]+)\"", b)
+    var tstr = tm != nil ? tm[1] : ""
+    var hm = re.search("\"homeTeam\":\\{.*?\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
+    var am = re.search("\"awayTeam\":\\{.*?\"situationDescriptions\":\\[\"([A-Z]+)\"", b)
+    var ana_d = self.is_home ? (hm != nil ? hm[1] : "") : (am != nil ? am[1] : "")
+    var opp_d = self.is_home ? (am != nil ? am[1] : "") : (hm != nil ? hm[1] : "")
+    if ana_d == "PP"
+      self.sit_mode = 1; self.sit_txt = tstr != "" ? "PP " + tstr : "ANA PP"
+      if self.pp_fx && self.last_sit_mode != 1
+        if self.pub_mqtt mqtt.publish("ducks/event", "pp") end
+        notify({"text":"DUCKS PP!","textColor":self.ana_gold,"effect":"Ripple"})
+      end
+    elif opp_d == "PP"
+      self.sit_mode = 2; self.sit_txt = tstr != "" ? "PK " + tstr : "ANA PK"
+      if self.pp_fx && self.last_sit_mode != 2
+        if self.pub_mqtt mqtt.publish("ducks/event", "pk") end
+        notify({"text":"PENALTY!","textColor":0xFF2222,"effect":"Ripple"})
+      end
+    elif ana_d == "EN" || opp_d == "EN"
+      self.sit_mode = 3; self.sit_txt = ana_d == "EN" ? "ANA EN" : self.opp + " EN"
+    else
+      self.sit_mode = 0; self.sit_txt = ""
+    end
+    self.last_sit_mode = self.sit_mode
+  end
+
+  def loop()
+    if !self.demo_done && self.demo != "Off"
+      self.demo_done = true
+      if self.opp == "" self.opp = "COL" end
+      if self.demo == "HornTest" self.play_clip("horn"); notify({"text":"GOAL HORN!","textColor":self.ana_col,"effect":"Fireworks"})
+      elif self.demo == "GameStart" self.pub_game("start")
+      elif self.demo == "GameEnd" self.pub_game("end")
+      elif self.demo == "Goal" self.ana_s = 3; self.opp_s = 1; self.gid = nil; self.fire_goal()
+      elif self.demo == "OppGoal" self.opp_col = self.colors.find(self.opp, 0x0099AA); self.fire_opp_goal()
+      elif self.demo == "Win" self.ana_s = 5; self.opp_s = 0; self.fire_win()
+      elif self.demo == "PP" if self.pub_mqtt mqtt.publish("ducks/event", "pp") end; notify({"text":"DUCKS PP!","textColor":self.ana_gold,"effect":"Ripple"})
+      elif self.demo == "Penalty" if self.pub_mqtt mqtt.publish("ducks/event", "pk") end; notify({"text":"PENALTY!","textColor":0xFF2222,"effect":"Ripple"})
+      elif self.demo == "Chicken4" self.fire_chicken(4)
+      elif self.demo == "Chicken5" self.fire_chicken(5)
+      end
+    end
+    if self.st_t <= 0
+      self.st_t = 900
+      if !self.busy
+        self.busy = true
+        http.get("https://api-web.nhle.com/v1/club-schedule/ANA/week/now",
+                 / b, st -> self.on_sched(b, st),
+                 {"find":"\"clubUTCOffset\"","keep":2600,"timeout":15})
+      end
+    end
+    self.st_t -= 1
+    if self.is_game_day() && self.gid != nil && !self.is_final()
+      if self.lv_t <= 0
+        self.lv_t = self.is_live() ? self.poll_live : 45
+        if !self.busy
+          self.busy = true
+          http.get("https://api-web.nhle.com/v1/gamecenter/" + self.gid + "/boxscore",
+                   / b, st -> self.on_live(b, st), {"cap":2400,"timeout":15})
+        end
+      end
+      self.lv_t -= 1
+      if self.is_live() && !self.in_int
+        if self.sit_t <= 0
+          self.sit_t = self.poll_live
+          if !self.busy
+            self.busy = true
+            http.get("https://api-web.nhle.com/v1/gamecenter/" + self.gid + "/landing",
+                     / b, st -> self.on_sit(b, st),
+                     {"find":"\"situation\":{","keep":520,"timeout":15})
+          end
+        end
+        self.sit_t -= 1
+      end
+    end
+  end
+
+  def draw_emblem()
+    var o = self.ana_col; var g = self.ana_gold
+    line(1,0,4,0,o); line(1,1,1,5,o); line(2,1,2,5,g)
+    pixel(5,1,o); line(6,2,6,4,o); pixel(5,5,o); line(1,6,4,6,o)
+    pixel(3,3,g); pixel(4,2,o); pixel(4,4,o)
+  end
+
+  def draw_bar()
+    var mid = width() / 2
+    line(0, 7, mid - 1, 7, self.ana_col)
+    line(mid, 7, width() - 1, 7, self.opp_col)
+    if self.is_live() && ((now_ms() / 500) % 2) == 0
+      pixel(mid - 1, 7, self.ana_gold); pixel(mid, 7, self.ana_gold)
+    end
+  end
+
+  def draw()
+    clear()
+    var W = width()
+    if self.is_live() || self.is_final()
+      var n_pages = 2
+      if self.show_sog n_pages += 1 end
+      if self.sit_mode > 0 && self.is_live() n_pages += 1 end
+      var page = ((now_ms() - self.show_ms) / self.page_ms) % n_pages
+      var lc = self.ana_col; var rc = self.opp_col
+      if self.sit_mode == 1 && ((now_ms() / 350) % 2) == 0 lc = self.ana_gold end
+      if self.sit_mode == 2 && ((now_ms() / 350) % 2) == 0 rc = 0xFF2222 end
+      rect_fill(0, 0, 2, 6, lc); pixel(1, 0, self.ana_gold)
+      rect_fill(W - 2, 0, 2, 6, rc)
+      if page == 0
+        text(4, 5, self.s_ana, self.score_col)
+        text(W - 4 - text_ink_width(self.s_opp), 5, self.s_opp, self.score_col)
+        var bc = self.is_final() ? (self.ana_s > self.opp_s ? 0x00EE55 : 0xFF3333) : self.ana_gold
+        text((W - text_ink_width(self.p_bdg)) / 2, 5, self.p_bdg, bc)
+      elif page == 1
+        var s = self.c_bdg != "" ? self.c_bdg : self.opp
+        text((W - text_ink_width(s)) / 2, 5, s, self.in_int ? self.ana_gold : self.score_col)
+      elif page == 2 && self.show_sog
+        text(3, 5, self.sg_ana, self.score_col)
+        text(W - 3 - text_ink_width(self.sg_opp), 5, self.sg_opp, self.score_col)
+        text((W - text_ink_width("SOG")) / 2, 5, "SOG", 0x66CCFF)
+      else
+        var sc = self.sit_mode == 1 ? self.ana_gold : (self.sit_mode == 2 ? 0xFF3333 : 0xFFFFFF)
+        text((W - text_ink_width(self.sit_txt)) / 2, 5, self.sit_txt, sc)
+      end
+    else
+      self.draw_emblem()
+      var page = ((now_ms() - self.show_ms) / self.page_ms) % 2
+      var ax = 8; var aw = W - ax
+      if page == 0 && self.m_pcs != nil
+        text(ax + (aw - text_ink_width(self.m_pcs)) / 2, 5, self.m_pcs)
+      else
+        var s = self.start_s != "" ? self.start_s : "GAME"
+        text(ax + (aw - text_ink_width(s)) / 2, 5, s, self.score_col)
+      end
+    end
+    self.draw_bar()
+  end
+end
+
+return Ducks()

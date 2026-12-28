@@ -1,0 +1,180 @@
+# @name    Tezos
+# @desc    Static RGB Tezos price & 24h trend UI (no marquee)
+# @author  joe
+# @version 2.2
+# @config  every      number "Refresh"             default=10 min=1 max=60 unit=min group="Data"
+# @config  decimals   select "Decimals"            default=auto options=auto,2,3 group="Data"
+# @config  view       select "View mode"           default=both options=both,price,change group="Display"
+# @config  page_sec   slider "Page hold"           default=3 min=2 max=10 unit=s group="Display"
+# @config  bar        bool   "Bottom trend bar"    default=true group="Display"
+# @config  bg_fx      select "Day background FX"   default=None options=None,TwinklingStars,ColorWaves,Plasma,Pacifica,Ripple group="Display"
+# @config  hide_night bool   "Hide in quiet hours" default=true group="Display"
+# @config  price_col  color  "Price text color"    default=#FFFFFF group="Colors"
+# @config  logo_col   color  "Logo color"          default=#2C7DF7 group="Colors"
+# @config  up_col     color  "Up / gain color"     default=#00EE55 group="Colors"
+# @config  dn_col     color  "Down / loss color"   default=#FF3333 group="Colors"
+
+import json
+import string
+
+class Tezos
+  var url, every, decimals, view, page_ms, show_bar, bg_fx, bg_opts, hide_night
+  var price_col, logo_col, up_col, dn_col
+  var price, pct
+  var price_str, pct_str, trend_col
+  var show_ms, ticks, in_flight
+
+  def init()
+    self.url = "https://api.diadata.org/v1/assetQuotation/Tezos/0x0000000000000000000000000000000000000000"
+    self.every = int(store.get("every")) * 60
+    self.decimals = store.get("decimals")
+    self.view = store.get("view")
+    self.page_ms = int(store.get("page_sec")) * 1000
+    self.show_bar = store.get("bar")
+    self.bg_fx = store.get("bg_fx")
+    self.bg_opts = {"speed": 0.25, "palette": [0x040814, 0x0A1430, 0x061024, 0x040610]}
+    self.hide_night = store.get("hide_night")
+    self.price_col = store.get("price_col")
+    self.logo_col = store.get("logo_col")
+    self.up_col = store.get("up_col")
+    self.dn_col = store.get("dn_col")
+    self.price = store.get("price")
+    self.pct = store.get("pct")
+    self.price_str = nil
+    self.pct_str = nil
+    self.trend_col = self.price_col
+    self.show_ms = 0
+    if self.price != nil
+      self.build_ui()
+    end
+    self.ticks = 4
+    self.in_flight = false
+  end
+
+  def should_show()
+    if self.hide_night && shared.get("HourlyGlow.quiet", false)
+      return false
+    end
+    return true
+  end
+
+  def on_show()
+    self.show_ms = now_ms()
+  end
+
+  def build_ui()
+    if self.decimals == "3"
+      self.price_str = string.format("$%.3f", self.price)
+    elif self.decimals == "2"
+      self.price_str = string.format("$%.2f", self.price)
+    else
+      if self.price < 1.0
+        self.price_str = string.format("$%.3f", self.price)
+      elif self.price < 10.0
+        self.price_str = string.format("$%.2f", self.price)
+      else
+        self.price_str = string.format("$%.1f", self.price)
+      end
+    end
+    if self.pct != nil
+      var is_up = self.pct >= 0
+      var sign = is_up ? "+" : ""
+      self.trend_col = is_up ? self.up_col : self.dn_col
+      self.pct_str = sign + string.format("%.1f%%", self.pct)
+    else
+      self.pct_str = nil
+    end
+  end
+
+  def on_body(body, status)
+    self.in_flight = false
+    if body == nil || status != 200
+      self.ticks = 30
+      return
+    end
+    var data = json.load(body)
+    if !isinstance(data, map) return end
+    var cur = data.find("Price")
+    var old = data.find("PriceYesterday")
+    if cur == nil return end
+
+    self.price = cur
+    if old != nil && old > 0
+      self.pct = ((cur - old) / old) * 100.0
+    end
+    self.build_ui()
+    store.set("price", self.price)
+    if self.pct != nil store.set("pct", self.pct) end
+  end
+
+  def loop()
+    if self.ticks <= 0
+      self.ticks = self.every
+      if !self.in_flight
+        self.in_flight = true
+        http.get(self.url, / b, st -> self.on_body(b, st), {"timeout": 15})
+      end
+    end
+    self.ticks -= 1
+  end
+
+  def draw_logo()
+    var c = self.logo_col
+    line(1, 1, 4, 1, c)
+    line(2, 0, 2, 5, c)
+    pixel(3, 5, c)
+    line(3, 3, 5, 3, c)
+    pixel(4, 4, c)
+    pixel(3, 5, c)
+    line(3, 6, 5, 6, c)
+    pixel(5, 5, c)
+  end
+
+  def draw_trend_bar()
+    var x0 = 8
+    var w = width() - x0 - 1
+    if w < 6 return end
+    line(x0, 7, x0 + w - 1, 7, 0x181820)
+    if self.pct == nil return end
+    var mag = self.pct >= 0 ? self.pct : -self.pct
+    var fill = int(clamp(mag / 10.0, 0.12, 1.0) * w + 0.5)
+    if fill < 2 fill = 2 end
+    line(x0, 7, x0 + fill - 1, 7, self.trend_col)
+  end
+
+  def draw()
+    clear()
+    if self.bg_fx != "None"
+      effect(self.bg_fx, self.bg_opts)
+    end
+    self.draw_logo()
+    if self.price_str == nil
+      text(11, 6, "XTZ", 0x666666)
+      return
+    end
+
+    var page = 0
+    if self.view == "change" && self.pct_str != nil
+      page = 1
+    elif self.view == "both" && self.pct_str != nil
+      var elapsed = now_ms() - self.show_ms
+      if ((elapsed / self.page_ms) % 2) == 1 page = 1 end
+    end
+
+    var area_x = 8
+    var area_w = width() - area_x
+    var ty = self.show_bar ? 5 : 6
+
+    if page == 0
+      var w = text_ink_width(self.price_str)
+      text(area_x + (area_w - w) / 2, ty, self.price_str, self.price_col)
+    else
+      var w = text_ink_width(self.pct_str)
+      text(area_x + (area_w - w) / 2, ty, self.pct_str, self.trend_col)
+    end
+
+    if self.show_bar self.draw_trend_bar() end
+  end
+end
+
+return Tezos()

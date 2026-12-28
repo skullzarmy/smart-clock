@@ -1,0 +1,267 @@
+# @name    Weather
+# @desc    Static RGB weather UI with Hi/Lo gauge (no marquee)
+# @author  joe
+# @version 2.2
+# @config  lat        text   "Latitude"            default="33.8583"   group="Location"
+# @config  lon        text   "Longitude"           default="-117.7676" group="Location"
+# @config  unit       select "Unit"                default=F options=F,C group="Location"
+# @config  every      number "Refresh"             default=15 min=5 max=60 unit=min group="Location"
+# @config  view       select "View mode"           default=both options=both,temp,hilo group="Display"
+# @config  page_sec   slider "Page hold"           default=3 min=2 max=10 unit=s group="Display"
+# @config  gauge      bool   "Bottom temp gauge"   default=true group="Display"
+# @config  fx         bool   "Weather overlay"     default=true group="Display"
+# @config  bg_fx      select "Day background FX"   default=None options=None,TwinklingStars,ColorWaves,Plasma,Pacifica,Ripple group="Display"
+# @config  hide_night bool   "Hide in quiet hours" default=true group="Display"
+# @config  auto_col   bool   "Color by temp"       default=true group="Colors"
+# @config  temp_col   color  "Temp text color"     default=#FFFFFF group="Colors"
+# @config  hi_col     color  "High temp color"     default=#FF6633 group="Colors"
+# @config  lo_col     color  "Low temp color"      default=#44AAFF group="Colors"
+# @config  pip_col    color  "Gauge marker"        default=#FFFFFF group="Colors"
+
+import json
+
+class Weather
+  var url, unit, every, view, page_ms, show_gauge, show_fx, bg_fx, bg_opts, hide_night
+  var auto_col, cfg_temp_col, hi_col, lo_col, pip_col
+  var temp, hi, lo, sky, is_day
+  var temp_str, temp_col, hilo_pieces
+  var show_ms, ticks, in_flight
+
+  def init()
+    self.unit = store.get("unit")
+    self.every = int(store.get("every")) * 60
+    self.view = store.get("view")
+    self.page_ms = int(store.get("page_sec")) * 1000
+    self.show_gauge = store.get("gauge")
+    self.show_fx = store.get("fx")
+    self.bg_fx = store.get("bg_fx")
+    self.bg_opts = {"speed": 0.25, "palette": [0x040610, 0x0A1228, 0x101830, 0x060A18]}
+    self.hide_night = store.get("hide_night")
+    self.auto_col = store.get("auto_col")
+    self.cfg_temp_col = store.get("temp_col")
+    self.hi_col = store.get("hi_col")
+    self.lo_col = store.get("lo_col")
+    self.pip_col = store.get("pip_col")
+
+    var tu = self.unit == "C" ? "celsius" : "fahrenheit"
+    self.url = "https://api.open-meteo.com/v1/forecast?latitude=" + store.get("lat") +
+               "&longitude=" + store.get("lon") +
+               "&current=temperature_2m,weather_code,is_day" +
+               "&daily=temperature_2m_max,temperature_2m_min" +
+               "&temperature_unit=" + tu + "&forecast_days=1"
+    self.temp = store.get("temp")
+    self.hi = store.get("hi")
+    self.lo = store.get("lo")
+    self.sky = store.get("sky", 0)
+    self.is_day = store.get("is_day", 1)
+    self.temp_str = nil
+    self.temp_col = self.cfg_temp_col
+    self.hilo_pieces = nil
+    self.show_ms = 0
+    if self.temp != nil
+      self.build_ui()
+    end
+    self.ticks = 2
+    self.in_flight = false
+  end
+
+  def should_show()
+    if self.hide_night && shared.get("HourlyGlow.quiet", false)
+      return false
+    end
+    return true
+  end
+
+  def on_show()
+    self.show_ms = now_ms()
+  end
+
+  def classify(code)
+    if code >= 95 return 5 end
+    if code >= 85 return 4 end
+    if code >= 80 return 3 end
+    if code >= 71 && code <= 77 return 4 end
+    if code >= 51 return 3 end
+    if code == 3 || code == 45 || code == 48 return 2 end
+    if code >= 1 return 1 end
+    return 0
+  end
+
+  def temp_color(t)
+    if !self.auto_col return self.cfg_temp_col end
+    var f = self.unit == "C" ? (t * 1.8 + 32.0) : t
+    if f >= 90 return 0xFF3322 end
+    if f >= 78 return 0xFF8800 end
+    if f >= 64 return 0x33EE66 end
+    if f >= 50 return 0x33CCFF end
+    return 0x4477FF
+  end
+
+  def build_ui()
+    self.temp_col = self.temp_color(self.temp)
+    self.temp_str = str(round(self.temp)) + "°" + self.unit
+    if self.hi != nil && self.lo != nil
+      self.hilo_pieces = [
+        [str(round(self.lo)), self.lo_col],
+        ["-", 0x555566],
+        [str(round(self.hi)), self.hi_col]
+      ]
+    else
+      self.hilo_pieces = nil
+    end
+  end
+
+  def on_body(body, status)
+    self.in_flight = false
+    if body == nil || status != 200
+      self.ticks = 30
+      return
+    end
+    var data = json.load(body)
+    if !isinstance(data, map) return end
+    var cur = data.find("current")
+    if !isinstance(cur, map) return end
+    var t = cur.find("temperature_2m")
+    if t == nil return end
+
+    self.temp = t
+    self.sky = self.classify(int(cur.find("weather_code", 0)))
+    self.is_day = int(cur.find("is_day", 1))
+
+    var daily = data.find("daily")
+    if isinstance(daily, map)
+      var highs = daily.find("temperature_2m_max")
+      var lows = daily.find("temperature_2m_min")
+      if isinstance(highs, list) && size(highs) > 0 self.hi = highs[0] end
+      if isinstance(lows, list) && size(lows) > 0 self.lo = lows[0] end
+    end
+
+    self.build_ui()
+    store.set("temp", self.temp)
+    store.set("hi", self.hi)
+    store.set("lo", self.lo)
+    store.set("sky", self.sky)
+    store.set("is_day", self.is_day)
+  end
+
+  def loop()
+    if self.ticks <= 0
+      self.ticks = self.every
+      if !self.in_flight
+        self.in_flight = true
+        http.get(self.url, / b, st -> self.on_body(b, st), {"timeout": 15})
+      end
+    end
+    self.ticks -= 1
+  end
+
+  def draw_glyph()
+    var phase = (now_ms() / 600) % 2
+    if self.sky == 0
+      if self.is_day == 1
+        circle_fill(3, 3, 2, 0xFFBB00)
+        if phase == 0
+          pixel(3, 0, 0xFF6600) pixel(3, 6, 0xFF6600)
+          pixel(0, 3, 0xFF6600) pixel(6, 3, 0xFF6600)
+        else
+          pixel(1, 1, 0xFF6600) pixel(5, 1, 0xFF6600)
+          pixel(1, 5, 0xFF6600) pixel(5, 5, 0xFF6600)
+        end
+      else
+        circle_fill(3, 3, 2, 0xCCDDEE)
+        circle_fill(4, 2, 2, 0x000000)
+        pixel(6, 1, phase == 0 ? 0xFFEE66 : 0x554411)
+        pixel(5, 5, phase == 1 ? 0x88CCFF : 0x223344)
+      end
+      return
+    end
+
+    if self.sky == 1
+      if self.is_day == 1
+        circle_fill(2, 2, 1, 0xFFAA00)
+      else
+        pixel(1, 1, 0xCCDDEE) pixel(2, 1, 0xCCDDEE) pixel(1, 2, 0xCCDDEE)
+      end
+      rect_fill(2, 4, 5, 2, 0xB8C8D8)
+      rect_fill(3, 3, 3, 1, 0xD0DCE8)
+      return
+    end
+
+    var cc = self.sky >= 3 ? 0x6E7E90 : 0x9EB0C2
+    rect_fill(1, 3, 6, 2, cc)
+    rect_fill(2, 2, 4, 1, 0xBCCCD8)
+
+    if self.sky == 3
+      var d = (now_ms() / 220) % 3
+      pixel(2, 5 + d, 0x3399FF)
+      pixel(4, 5 + ((d + 1) % 3), 0x3399FF)
+      pixel(6, 5 + ((d + 2) % 3), 0x3399FF)
+    elif self.sky == 4
+      var d = (now_ms() / 350) % 2
+      pixel(2, 5 + d, 0xCCF0FF)
+      pixel(5, 6 - d, 0xCCF0FF)
+    elif self.sky == 5
+      if phase == 0
+        pixel(4, 5, 0xFFEE00) pixel(3, 6, 0xFFEE00) pixel(4, 7, 0xFFAA00)
+      end
+    end
+  end
+
+  def draw_gauge()
+    var x0 = 9
+    var w = width() - 10
+    if w < 6 return end
+    var third = w / 3
+    line(x0, 7, x0 + third, 7, 0x103055)
+    line(x0 + third + 1, 7, x0 + third * 2, 7, 0x104422)
+    line(x0 + third * 2 + 1, 7, x0 + w - 1, 7, 0x552210)
+    if self.hi != nil && self.lo != nil && self.hi > self.lo
+      var frac = clamp((self.temp - self.lo) / (self.hi - self.lo), 0.0, 1.0)
+      var px = x0 + int(frac * (w - 1) + 0.5)
+      pixel(px, 7, self.pip_col)
+    end
+  end
+
+  def draw()
+    clear()
+    if self.bg_fx != "None"
+      effect(self.bg_fx, self.bg_opts)
+    end
+    self.draw_glyph()
+    if self.temp_str == nil
+      text(12, 6, "...", 0x666666)
+      return
+    end
+
+    var page = 0
+    if self.view == "hilo" && self.hilo_pieces != nil
+      page = 1
+    elif self.view == "both" && self.hilo_pieces != nil
+      var elapsed = now_ms() - self.show_ms
+      if ((elapsed / self.page_ms) % 2) == 1 page = 1 end
+    end
+
+    var area_x = 8
+    var area_w = width() - area_x
+    var ty = self.show_gauge ? 5 : 6
+
+    if page == 0
+      var w = text_ink_width(self.temp_str)
+      text(area_x + (area_w - w) / 2, ty, self.temp_str, self.temp_col)
+    else
+      var w = text_ink_width(self.hilo_pieces)
+      text(area_x + (area_w - w) / 2, ty, self.hilo_pieces)
+    end
+
+    if self.show_gauge self.draw_gauge() end
+
+    if self.show_fx
+      if self.sky == 3 overlay("drizzle")
+      elif self.sky == 4 overlay("snow")
+      elif self.sky == 5 overlay("storm")
+      end
+    end
+  end
+end
+
+return Weather()

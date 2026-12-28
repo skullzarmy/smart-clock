@@ -1,0 +1,132 @@
+# @name     HourlyGlow
+# @desc     Day/Night mode manager (zero-blue night reds, auto-hide apps) & hourly RGB pulse
+# @author   joe
+# @version  3.1
+# @headless true
+# @config   mode          select "Schedule mode"      default=Auto options=Auto,ForceDay,ForceNight group="Schedule"
+# @config   quiet_start   number "Quiet start hour"   default=22 min=0 max=23 group="Schedule"
+# @config   quiet_end     number "Quiet end hour"     default=8  min=0 max=23 group="Schedule"
+# @config   day_bri       slider "Day brightness"     default=120 min=10 max=220 group="Day Mode"
+# @config   day_time      color  "Day clock color"    default=#FFE8AA group="Day Mode"
+# @config   day_trans     select "Day transition"     default=Random options=Random,Fade,Slide,Rain,Wave,Curtain,Zoom,Dim group="Day Mode"
+# @config   night_bri     slider "Night brightness"   default=20  min=5  max=120 group="Night Mode"
+# @config   night_time    color  "Night clock color"  default=#F93D3E group="Night Mode"
+# @config   night_tint_on bool   "Zero-blue red tint" default=true group="Night Mode"
+# @config   night_tint    color  "Night tint color"   default=#FF2200 group="Night Mode"
+# @config   pulse         bool   "Hourly RGB pulse"   default=true group="Hourly Pulse"
+# @config   fx_mode       select "Pulse effect"       default=Random options=Random,Fireworks,ColorWaves,Plasma,TwinklingStars,Ripple group="Hourly Pulse"
+# @config   pulse_col     color  "Pulse text color"   default=#FFFFFF group="Hourly Pulse"
+
+import math
+
+class HourlyGlow
+  var mode, q_start, q_end
+  var day_bri, day_time, day_trans
+  var night_bri, night_time, night_tint_on, night_tint
+  var pulse_on, fx_mode, pulse_col
+  var last_hour, last_quiet, ha_override, fx_list
+
+  def init()
+    self.mode = store.get("mode")
+    self.q_start = int(store.get("quiet_start"))
+    self.q_end = int(store.get("quiet_end"))
+    self.day_bri = int(store.get("day_bri"))
+    self.day_time = store.get("day_time")
+    self.day_trans = store.get("day_trans")
+    self.night_bri = int(store.get("night_bri"))
+    self.night_time = store.get("night_time")
+    self.night_tint_on = store.get("night_tint_on")
+    self.night_tint = store.get("night_tint")
+    self.pulse_on = store.get("pulse")
+    self.fx_mode = store.get("fx_mode")
+    self.pulse_col = store.get("pulse_col")
+    self.last_hour = -1
+    self.last_quiet = nil
+    self.ha_override = nil
+    self.fx_list = ["Fireworks", "ColorWaves", "Plasma", "TwinklingStars", "Ripple"]
+  end
+
+  def setup()
+    mqtt.subscribe("home/night_mode", / topic, payload -> self.on_ha_night(payload))
+  end
+
+  def on_ha_night(payload)
+    if payload == "on"
+      self.ha_override = true
+      self.last_quiet = true
+      self.apply_mode(true)
+    elif payload == "off"
+      self.ha_override = false
+      self.last_quiet = false
+      self.apply_mode(false)
+    elif payload == "auto"
+      self.ha_override = nil
+      self.last_quiet = nil
+    end
+  end
+
+  def is_quiet(hr)
+    if self.ha_override != nil return self.ha_override end
+    if self.mode == "ForceNight" return true end
+    if self.mode == "ForceDay" return false end
+    if self.q_start > self.q_end
+      return hr >= self.q_start || hr < self.q_end
+    end
+    return hr >= self.q_start && hr < self.q_end
+  end
+
+  def apply_mode(quiet)
+    shared.set("quiet", quiet)
+    if quiet
+      settings.set("brightness", self.night_bri)
+      settings.set("timeColor", self.night_time)
+      settings.set("transitionEffect", "Fade")
+      if self.night_tint_on
+        settings.set("colorTint", self.night_tint)
+      else
+        settings.set("colorTint", 0xFFFFFF)
+      end
+    else
+      settings.set("brightness", self.day_bri)
+      settings.set("timeColor", self.day_time)
+      settings.set("transitionEffect", self.day_trans)
+      settings.set("colorTint", 0xFFFFFF)
+    end
+  end
+
+  def loop()
+    var hr = hour()
+    if hr < 0 return end
+
+    var quiet = self.is_quiet(hr)
+    if quiet != self.last_quiet
+      self.last_quiet = quiet
+      self.apply_mode(quiet)
+    end
+
+    if self.last_hour < 0
+      self.last_hour = hr
+      return
+    end
+
+    if hr != self.last_hour && minute() == 0
+      self.last_hour = hr
+      if self.pulse_on && !quiet
+        var h12 = hr % 12
+        if h12 == 0 h12 = 12 end
+        var ap = hr < 12 ? "AM" : "PM"
+        var fx = self.fx_mode == "Random" ? self.fx_list[math.rand() % size(self.fx_list)] : self.fx_mode
+        notify({
+          "text": str(h12) + ":00 " + ap,
+          "textColor": self.pulse_col,
+          "effect": fx
+        })
+      end
+    end
+  end
+
+  def draw()
+  end
+end
+
+return HourlyGlow()

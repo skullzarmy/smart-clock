@@ -1,0 +1,47 @@
+{
+  "season": "2026-27",
+  "core": {
+    "horn": {
+      "label": "Honda Center Goal Horn",
+      "duration": 3.5,
+      "start": 0
+    },
+    "goal": {
+      "label": "The Offspring - Coming For You (Hey! Hey! Hey! hook)",
+      "spotify_uri": "spotify:track:0FLmCEO4OccwwiHxveEpt1",
+      "start": 47,
+      "duration": 6.0
+    },
+    "win": {
+      "label": "No Doubt - Hella Good (Victory Song)",
+      "spotify_uri": "spotify:track:3Xw7bMCZjXixqM0oIfxkYn",
+      "start": 42,
+      "duration": 12.0
+    }
+  },
+  "players": {
+    "lacombe":    {"player": "Jackson LaCombe",   "song": "Long Cool Woman",           "artist": "The Hollies",              "spotify_uri": "spotify:track:30Y02jnptKkJLp0BzhK2lE", "start": 45, "duration": 8.0},
+    "moore":      {"player": "Ian Moore",         "song": "Take It Easy",              "artist": "The Eagles",               "spotify_uri": "spotify:track:4CpJvznHQkXj1lPuhMhCjM", "start": 38, "duration": 8.0},
+    "jensen":     {"player": "Nick Jensen",       "song": "Big Energy",                "artist": "Latto",                    "spotify_uri": "spotify:track:6Zu3aw7FfjAF9WA0fA81Oq", "start": 35, "duration": 8.0},
+    "colangelo":  {"player": "Sam Colangelo",     "song": "Beer Never Broke My Heart", "artist": "Luke Combs",               "spotify_uri": "spotify:track:7nfmK6oHPDlAd68A11d7AN", "start": 44, "duration": 8.0},
+    "nesterenko": {"player": "Nikita Nesterenko", "song": "Dior",                      "artist": "Pop Smoke",                "spotify_uri": "spotify:track:79s5XnCN4TJKTVMSmOx8Ep", "start": 28, "duration": 8.0},
+    "helleson":   {"player": "Drew Helleson",     "song": "Choosin' Texas",            "artist": "Ella Langley",             "spotify_uri": "spotify:track:65DbTqJKhbwqYbZ1Okr0rc", "start": 40, "duration": 8.0},
+    "killorn":    {"player": "Alex Killorn",      "song": "Killing in the Name",       "artist": "Rage Against the Machine", "spotify_uri": "spotify:track:59WN2psjkt1tyaxjspN8fp", "start": 48, "duration": 8.0},
+    "greer":      {"player": "A. J. Greer",       "song": "Swag Surfin'",              "artist": "Fast Life Yungstaz",       "spotify_uri": "spotify:track:1Z0p9fv389g2QzL0jS35t6", "start": 25, "duration": 8.0},
+    "terry":      {"player": "Troy Terry",        "song": "Layla",                     "artist": "Eric Clapton",             "spotify_uri": "spotify:track:0zxj7dVhYZq5ACyaDx5XIo", "start": 0,  "duration": 8.0},
+    "poehling":   {"player": "Ryan Poehling",     "song": "Malibu Breeze",             "artist": "Mike Stud",                "spotify_uri": "spotify:track:2jte6iIqrbkrtoT8eXdzPv", "start": 35, "duration": 8.0},
+    "mitchell":   {"player": "Travis Mitchell",   "song": "Don't We",                  "artist": "Morgan Wallen",            "spotify_uri": "spotify:track:2bFGGsScXp2Tu10jKMCKO6", "start": 42, "duration": 8.0},
+    "malott":     {"player": "Jeff Malott",       "song": "Sultans of Swing",          "artist": "Dire Straits",             "spotify_uri": "spotify:track:37J3DMor1dy1b8gWM9o9ro", "start": 36, "duration": 8.0},
+    "klepov":     {"player": "Nikita Klepov",     "song": "Thrift Shop",               "artist": "Macklemore",               "spotify_uri": "spotify:track:7bYZBVrnRfqeaPbhRyEvK3", "start": 18, "duration": 8.0},
+    "washe":      {"player": "Tim Washe",         "song": "Another Day in Paradise",   "artist": "Phil Collins",             "spotify_uri": "spotify:track:1l0mKo96Jh9HVYONcRl3yV", "start": 50, "duration": 8.0},
+    "sennecke":   {"player": "Beckett Sennecke",  "song": "Dancing Queen",             "artist": "ABBA",                     "spotify_uri": "spotify:track:0GjEhVFGZW8afUYGChu3Rr", "start": 36, "duration": 8.0},
+    "warren":     {"player": "Noah Warren",       "song": "I Gotta Feeling",           "artist": "Black Eyed Peas",          "spotify_uri": "spotify:track:70cTMpcgWMcR18t9MRJFjB", "start": 62, "duration": 8.0},
+    "hinds":      {"player": "Tyson Hinds",       "song": "Like That",                 "artist": "Future & Kendrick Lamar",  "spotify_uri": "spotify:track:2tudvzsrR56uom6smgOcSf", "start": 40, "duration": 8.0},
+    "gauthier":   {"player": "Cutter Gauthier",   "song": "Cut It",                    "artist": "O.T. Genasis",             "spotify_uri": "spotify:track:2B9aYvlGefTIgKLhM6ia8t", "start": 25, "duration": 8.0},
+    "granlund":   {"player": "Mikael Granlund",   "song": "Here Come the Grannies!",   "artist": "Bluey",                    "spotify_uri": "spotify:track:1eaZSJ0jVWmj9HKjAtl2Sf", "start": 0,  "duration": 8.0},
+    "vatrano":    {"player": "Frank Vatrano",     "song": "The Stroke",                "artist": "Billy Squier",             "spotify_uri": "spotify:track:5UdBUgpHLdaJJ5LQsIiSMB", "start": 32, "duration": 8.0},
+    "carlsson":   {"player": "Leo Carlsson",      "song": "Drip Too Hard",             "artist": "Lil Baby & Gunna",         "spotify_uri": "spotify:track:78QR3Wp35dqAhFEc2qAGjE", "start": 16, "duration": 8.0},
+    "mintyukov":  {"player": "Pavel Mintyukov",   "song": "Candy Shop",                "artist": "50 Cent",                  "spotify_uri": "spotify:track:27YQex3TDHS8qGtP0xNHCW", "start": 20, "duration": 8.0},
+    "caulfield":  {"player": "Judd Caulfield",    "song": "Kickstart My Heart",        "artist": "Motley Crue",              "spotify_uri": "spotify:track:2ZpqlEoVuMSPbXlz4HMTGy", "start": 30, "duration": 8.0}
+  }
+}

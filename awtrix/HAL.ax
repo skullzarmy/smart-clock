@@ -1,0 +1,270 @@
+# @name    HAL
+# @desc    HAL 9000 glowing crimson eye & real-time MQTT audio waveform visualizer
+# @author  joe
+# @version 1.0
+# @config  timeout_s  number "Auto-idle timeout" default=45 min=10 max=180 unit=s group="Behavior"
+# @config  max_bri    slider "Eye glow scale"    default=100 min=30 max=100 unit=% group="Visuals"
+
+import math
+import string
+
+class HAL
+  var timeout_ms, bri_scale
+  var mode, locked, last_rx_ms, state_ms
+  var target_lvl, cur_lvl, hist, last_shift_ms
+  var demo_end_ms
+
+  def init()
+    self.timeout_ms = int(store.get("timeout_s", 45)) * 1000
+    self.bri_scale = int(store.get("max_bri", 100)) / 100.0
+    self.mode = "idle"
+    self.locked = false
+    self.last_rx_ms = 0
+    self.state_ms = 0
+    self.target_lvl = 0.0
+    self.cur_lvl = 0.0
+    self.hist = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    self.last_shift_ms = 0
+    self.demo_end_ms = 0
+  end
+
+  def setup()
+    mqtt.subscribe("hal/state", / topic, payload -> self.on_state(payload))
+    mqtt.subscribe("hal/level", / topic, payload -> self.on_level(payload))
+    mqtt.subscribe("hal/demo", / topic, payload -> self.on_demo(payload))
+  end
+
+  def should_show()
+    return self.mode != "idle"
+  end
+
+  def set_mode(m)
+    self.mode = m
+    self.state_ms = now_ms()
+    self.last_rx_ms = self.state_ms
+    if m == "idle"
+      self.target_lvl = 0.0
+      if self.locked
+        self.locked = false
+        rotation.resume()
+      end
+    else
+      if !self.locked
+        self.locked = true
+        rotation.show()
+        rotation.pause()
+      end
+    end
+  end
+
+  def on_state(payload)
+    var m = string.tolower(str(payload))
+    self.demo_end_ms = 0
+    if m == "idle" || m == "off" || m == "stop"
+      self.set_mode("idle")
+    elif m == "listening" || m == "thinking" || m == "speaking"
+      self.set_mode(m)
+    end
+  end
+
+  def on_level(payload)
+    var v = real(num(payload, 0))
+    if v < 0.0 v = 0.0 end
+    if v > 100.0 v = 100.0 end
+    self.target_lvl = v / 100.0
+    self.last_rx_ms = now_ms()
+    if self.mode == "idle" && self.target_lvl > 0.02
+      self.set_mode("speaking")
+    end
+  end
+
+  def on_demo(payload)
+    var p = string.tolower(str(payload))
+    if p == "0" || p == "off" || p == "stop"
+      self.demo_end_ms = 0
+      self.set_mode("idle")
+      return
+    end
+    self.demo_end_ms = now_ms() + 12500
+    self.set_mode("listening")
+  end
+
+  def rgb(r, g, b)
+    var ri = int(clamp(r * self.bri_scale, 0.0, 255.0))
+    var gi = int(clamp(g * self.bri_scale, 0.0, 255.0))
+    var bi = int(clamp(b * self.bri_scale, 0.0, 255.0))
+    return (ri << 16) | (gi << 8) | bi
+  end
+
+  def loop()
+    var t = now_ms()
+    if self.demo_end_ms > 0
+      var rem = self.demo_end_ms - t
+      if rem <= 0
+        self.demo_end_ms = 0
+        self.set_mode("idle")
+      elif rem > 10000
+        if self.mode != "listening" self.mode = "listening" end
+      elif rem > 8000
+        if self.mode != "thinking" self.mode = "thinking" end
+      else
+        if self.mode != "speaking" self.mode = "speaking" end
+      end
+      self.last_rx_ms = t
+      return
+    end
+    if self.mode != "idle" && (t - self.last_rx_ms) > self.timeout_ms
+      self.set_mode("idle")
+    end
+  end
+
+  def draw_eye(intensity, pulse)
+    # 8x8 HAL 9000 lens centered at (15.5, 3.5), x=12..19, y=0..7
+    var y = 0
+    while y < 8
+      var dy = (y - 3.5)
+      var x = 12
+      while x <= 19
+        var dx = (x - 15.5)
+        var d2 = dx * dx + dy * dy
+        if d2 <= 14.5
+          if d2 <= 1.2
+            # Hot amber-white center core
+            var r = 215.0 + 40.0 * intensity
+            var g = 45.0 + 165.0 * intensity
+            var b = 4.0 + 70.0 * intensity * intensity
+            pixel(x, y, self.rgb(r, g, b))
+          elif d2 <= 4.6
+            # Glowing crimson-orange inner iris
+            var r = 140.0 + 115.0 * intensity
+            var g = 8.0 + 42.0 * intensity * intensity
+            pixel(x, y, self.rgb(r, g, 0.0))
+          elif d2 <= 9.5
+            # Deep red outer iris ring
+            var r = 45.0 + 135.0 * (0.35 * pulse + 0.65 * intensity)
+            pixel(x, y, self.rgb(r, 0.0, 0.0))
+          else
+            # Dark anodized metallic bezel halo
+            var r = 14.0 + 28.0 * intensity
+            pixel(x, y, self.rgb(r, 2.0, 2.0))
+          end
+        end
+        x += 1
+      end
+      y += 1
+    end
+    # Subtle glass lens reflection on upper-left iris
+    if intensity > 0.25
+      pixel(14, 2, self.rgb(255.0, 120.0 + 70.0 * intensity, 60.0 * intensity))
+    end
+  end
+
+  def draw_waveform(t)
+    # Shift wave history outward from the eye every 55ms for smooth propagation
+    if (t - self.last_shift_ms) >= 55
+      self.last_shift_ms = t
+      var i = 10
+      while i > 0
+        self.hist[i] = self.hist[i - 1] * 0.88
+        i -= 1
+      end
+      self.hist[0] = self.cur_lvl
+    end
+
+    # Symmetrical 11-column waveform on left (x=10..0) and right (x=21..31)
+    var i = 0
+    while i < 11
+      var amp = self.hist[i]
+      if amp > 0.03
+        # Vertical half-height in pixels (0.5 to 3.8)
+        var half_h = amp * 3.8
+        var xl = 10 - i
+        var xr = 21 + i
+        var fade = 1.0 - (i * 0.055)
+        var y = 0
+        while y < 8
+          var dist = math.abs(y - 3.5)
+          if dist <= half_h
+            var core = 1.0 - (dist / (half_h + 0.3))
+            var r = (95.0 + 160.0 * core) * fade * (0.45 + 0.55 * amp)
+            var g = (38.0 * core * core * amp) * fade
+            var col = self.rgb(r, g, 0.0)
+            pixel(xl, y, col)
+            pixel(xr, y, col)
+          end
+          y += 1
+        end
+      end
+      i += 1
+    end
+  end
+
+  def draw_thinking(t)
+    # Slow inward-converging crimson telemetry dots
+    var phase = (t / 90) % 11
+    var i = 0
+    while i < 11
+      var d = (10 - i + phase) % 11
+      if d < 3
+        var k = (3 - d) / 3.0
+        var col = self.rgb(120.0 * k, 6.0 * k, 0.0)
+        pixel(10 - i, 3, col)
+        pixel(10 - i, 4, col)
+        pixel(21 + i, 3, col)
+        pixel(21 + i, 4, col)
+      end
+      i += 1
+    end
+  end
+
+  def draw_listening(t)
+    # Calm breathing red aura hugging the left/right edges of the eye
+    var b = 0.5 + 0.5 * math.sin(t / 420.0)
+    var i = 0
+    while i < 4
+      var fall = (4 - i) / 4.0
+      var r = (20.0 + 90.0 * b) * fall * fall
+      var col = self.rgb(r, 0.0, 0.0)
+      pixel(10 - i, 3, col)
+      pixel(10 - i, 4, col)
+      pixel(21 + i, 3, col)
+      pixel(21 + i, 4, col)
+      i += 1
+    end
+  end
+
+  def draw()
+    clear()
+    var t = now_ms()
+    var breath = 0.5 + 0.5 * math.sin(t / 520.0)
+
+    if self.demo_end_ms > 0 && self.mode == "speaking"
+      # Realistic simulated speech cadence for demo preview
+      var s1 = math.sin(t / 115.0)
+      var s2 = math.sin(t / 270.0)
+      var env = 0.5 + 0.5 * math.sin(t / 680.0)
+      var v = (0.35 + 0.45 * math.abs(s1 * 0.65 + s2 * 0.35)) * (0.25 + 0.75 * env)
+      self.target_lvl = clamp(v, 0.05, 1.0)
+    end
+
+    # Fast attack, smooth decay on level for responsive voice tracking
+    if self.target_lvl > self.cur_lvl
+      self.cur_lvl = self.cur_lvl + (self.target_lvl - self.cur_lvl) * 0.55
+    else
+      self.cur_lvl = self.cur_lvl + (self.target_lvl - self.cur_lvl) * 0.22
+    end
+
+    if self.mode == "speaking"
+      self.draw_waveform(t)
+      self.draw_eye(0.25 + 0.75 * self.cur_lvl, breath)
+    elif self.mode == "thinking"
+      self.draw_thinking(t)
+      self.draw_eye(0.22 + 0.35 * breath, breath)
+    else
+      self.draw_listening(t)
+      self.draw_eye(0.18 + 0.28 * breath, breath)
+    end
+  end
+end
+
+return HAL()
